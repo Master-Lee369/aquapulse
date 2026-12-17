@@ -1,0 +1,428 @@
+import { useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { auth } from './firebase';
+import { LandingPage } from './pages/LandingPage';
+import { LoginPage } from './pages/LoginPage';
+import { RegistrationPage } from './pages/RegistrationPage';
+import { WorkspacePage } from './pages/WorkspacePage';
+import {
+  loadUserAndCompany,
+  subscribeBatches,
+  subscribeInvoices,
+  subscribeSubBrands,
+} from './services/aquapulseData';
+import type {
+  BatchStatus,
+  Company,
+  GstInvoice,
+  InvoiceStatus,
+  ProductionBatch,
+  SubBrand,
+  UserProfile,
+  UserRole,
+} from './types/aquapulse';
+import { calculateGstBreakup, PACKAGED_WATER_HSN, sanitizeId } from './utils/gst';
+
+const INITIAL_DEMO_COMPANY: Company = {
+  id: 'demo_sahyadri',
+  ownerId: 'demo_uid',
+  name: 'Sahyadri Waters Pvt. Ltd.',
+  gstin: '27AABCS1429B1Z5',
+  city: 'Pune',
+  state: 'Maharashtra',
+  bisLicense: 'CM/L-7800145210',
+  fssaiLicense: '11523036000412',
+  plantCode: 'SAH-PUNE-01',
+};
+
+const INITIAL_DEMO_PROFILE: UserProfile = {
+  uid: 'demo_uid',
+  displayName: 'Rajesh Kulkarni',
+  role: 'plant_admin',
+  companyId: 'demo_sahyadri',
+  subBrandId: 'demo_sb_1',
+};
+
+const INITIAL_DEMO_SUBBRANDS: SubBrand[] = [
+  {
+    id: 'demo_sb_1',
+    companyId: 'demo_sahyadri',
+    ownerId: 'demo_uid',
+    brandName: 'Sahyadri Pure',
+    partnerContact: 'Rajesh Kulkarni',
+    gstin: '27AABCS1429B1Z5',
+    primarySku: '1L Mineral Bottle (12-pack)',
+    monthlyQuotaCases: 18000,
+    ratePerCase: 165,
+    status: 'active',
+  },
+  {
+    id: 'demo_sb_2',
+    companyId: 'demo_sahyadri',
+    ownerId: 'demo_uid',
+    brandName: 'Deccan Mist OEM',
+    partnerContact: 'Ananya Deshmukh',
+    gstin: '29AABCD4418K1Z2',
+    primarySku: '500ml Packaged Water (24-pack)',
+    monthlyQuotaCases: 12000,
+    ratePerCase: 142,
+    status: 'active',
+  },
+];
+
+const INITIAL_DEMO_BATCHES: ProductionBatch[] = [
+  {
+    id: 'demo_bat_1',
+    companyId: 'demo_sahyadri',
+    ownerId: 'demo_uid',
+    subBrandId: 'demo_sb_1',
+    subBrandName: 'Sahyadri Pure',
+    batchCode: 'SP-2612-A1',
+    sku: '1L Mineral Bottle (12-pack)',
+    casesProduced: 1450,
+    tdsPpm: 68,
+    phLevel: 7.3,
+    status: 'dispatched',
+  },
+  {
+    id: 'demo_bat_2',
+    companyId: 'demo_sahyadri',
+    ownerId: 'demo_uid',
+    subBrandId: 'demo_sb_2',
+    subBrandName: 'Deccan Mist OEM',
+    batchCode: 'DM-2612-B4',
+    sku: '500ml Packaged Water (24-pack)',
+    casesProduced: 980,
+    tdsPpm: 74,
+    phLevel: 7.2,
+    status: 'approved',
+  },
+  {
+    id: 'demo_bat_3',
+    companyId: 'demo_sahyadri',
+    ownerId: 'demo_uid',
+    subBrandId: 'demo_sb_1',
+    subBrandName: 'Sahyadri Pure',
+    batchCode: 'SP-2612-A2',
+    sku: '20L Dispenser Jar',
+    casesProduced: 620,
+    tdsPpm: 64,
+    phLevel: 7.4,
+    status: 'qc_pending',
+  },
+];
+
+function buildDemoInvoice(
+  id: string,
+  subBrandId: string,
+  invoiceNumber: string,
+  buyerName: string,
+  buyerGstin: string,
+  supplyType: 'intra_state' | 'inter_state',
+  sku: string,
+  cases: number,
+  ratePerCase: number,
+  status: InvoiceStatus
+): GstInvoice {
+  const b = calculateGstBreakup(cases, ratePerCase, supplyType);
+  return {
+    id,
+    companyId: 'demo_sahyadri',
+    ownerId: 'demo_uid',
+    subBrandId,
+    invoiceNumber,
+    buyerName,
+    buyerGstin,
+    supplyType,
+    hsnCode: PACKAGED_WATER_HSN,
+    sku,
+    cases,
+    ratePerCase,
+    taxableValue: b.taxableValue,
+    cgstAmount: b.cgstAmount,
+    sgstAmount: b.sgstAmount,
+    igstAmount: b.igstAmount,
+    totalAmount: b.totalAmount,
+    status,
+  };
+}
+
+const INITIAL_DEMO_INVOICES: GstInvoice[] = [
+  buildDemoInvoice(
+    'demo_inv_1',
+    'demo_sb_1',
+    'AP/26-27/0412',
+    'Western Ghats Distributors LLP',
+    '27AAACW3910M1Z9',
+    'intra_state',
+    '1L Mineral Bottle (12-pack)',
+    850,
+    165,
+    'paid'
+  ),
+  buildDemoInvoice(
+    'demo_inv_2',
+    'demo_sb_2',
+    'AP/26-27/0413',
+    'Kaveri Hospitality Supplies',
+    '29AAACK8821D1Z4',
+    'inter_state',
+    '500ml Packaged Water (24-pack)',
+    640,
+    142,
+    'issued'
+  ),
+  buildDemoInvoice(
+    'demo_inv_3',
+    'demo_sb_1',
+    'AP/26-27/0414',
+    'Konkan Metro Retail Pvt Ltd',
+    '27AAACK5521R1Z1',
+    'intra_state',
+    '20L Dispenser Jar',
+    400,
+    88,
+    'draft'
+  ),
+];
+
+function AppRoutes() {
+  const navigate = useNavigate();
+  const [authReady, setAuthReady] = useState(false);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [company, setCompany] = useState<Company | null>(null);
+  const [subBrands, setSubBrands] = useState<SubBrand[]>([]);
+  const [batches, setBatches] = useState<ProductionBatch[]>([]);
+  const [invoices, setInvoices] = useState<GstInvoice[]>([]);
+
+  // Demo preview state when user isn't signed in yet
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoProfile, setDemoProfile] = useState<UserProfile>(INITIAL_DEMO_PROFILE);
+  const [demoCompany, setDemoCompany] = useState<Company>(INITIAL_DEMO_COMPANY);
+  const [demoSubBrands, setDemoSubBrands] = useState<SubBrand[]>(INITIAL_DEMO_SUBBRANDS);
+  const [demoBatches, setDemoBatches] = useState<ProductionBatch[]>(INITIAL_DEMO_BATCHES);
+  const [demoInvoices, setDemoInvoices] = useState<GstInvoice[]>(INITIAL_DEMO_INVOICES);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setCurrentUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        setProfile(null);
+        setCompany(null);
+        setSubBrands([]);
+        setBatches([]);
+        setInvoices([]);
+        return;
+      }
+
+      setDemoMode(false);
+      setLoadingWorkspace(true);
+      try {
+        const res = await loadUserAndCompany(user.uid);
+        setProfile(res.profile);
+        setCompany(res.company);
+      } finally {
+        setLoadingWorkspace(false);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const uid = currentUser?.uid;
+  const companyId = company?.id;
+
+  useEffect(() => {
+    if (!authReady || !uid || !companyId) return;
+    const unsubBrands = subscribeSubBrands(companyId, uid, setSubBrands);
+    const unsubBatches = subscribeBatches(companyId, uid, setBatches);
+    const unsubInvoices = subscribeInvoices(companyId, uid, setInvoices);
+    return () => {
+      unsubBrands();
+      unsubBatches();
+      unsubInvoices();
+    };
+  }, [authReady, uid, companyId]);
+
+  const enterDemo = () => {
+    setDemoMode(true);
+    navigate('/workspace');
+  };
+
+  const exitDemo = () => {
+    setDemoMode(false);
+    navigate('/');
+  };
+
+  if (!authReady || loadingWorkspace) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-deep-teal via-deep-teal-dark to-vibrant-aqua flex items-center justify-center p-6">
+        <div className="rounded-panel bg-surface/90 backdrop-blur-2xl px-8 py-6 text-center space-y-2 shadow-2xl">
+          <p className="font-headline text-lg font-semibold text-deep-teal">AquaPulse</p>
+          <p className="text-xs text-muted">Loading bottling plant workspace...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Routes>
+      <Route
+        path="/"
+        element={
+          currentUser ? (
+            company && profile ? (
+              <Navigate to="/workspace" replace />
+            ) : (
+              <Navigate to="/register" replace />
+            )
+          ) : (
+            <LoginPage onEnterDemo={enterDemo} />
+          )
+        }
+      />
+      <Route
+        path="/landing"
+        element={
+          <LandingPage
+            isAuthenticated={Boolean(currentUser && company && profile)}
+            onEnterDemo={!currentUser ? enterDemo : undefined}
+          />
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          currentUser && company && profile ? (
+            <Navigate to="/workspace" replace />
+          ) : (
+            <RegistrationPage
+              currentUser={currentUser}
+              onRegistered={(newProfile, newCompany) => {
+                setProfile(newProfile);
+                setCompany(newCompany);
+              }}
+            />
+          )
+        }
+      />
+      <Route
+        path="/workspace"
+        element={
+          currentUser && company && profile ? (
+            <WorkspacePage
+              currentUser={currentUser}
+              profile={profile}
+              company={company}
+              subBrands={subBrands}
+              batches={batches}
+              invoices={invoices}
+              isDemoMode={false}
+              onProfileChange={setProfile}
+              onCompanyChange={setCompany}
+            />
+          ) : demoMode ? (
+            <WorkspacePage
+              currentUser={null}
+              profile={demoProfile}
+              company={demoCompany}
+              subBrands={demoSubBrands}
+              batches={demoBatches}
+              invoices={demoInvoices}
+              isDemoMode
+              onExitDemo={exitDemo}
+              onDemoMutate={{
+                seed: () => {
+                  setDemoSubBrands(INITIAL_DEMO_SUBBRANDS);
+                  setDemoBatches(INITIAL_DEMO_BATCHES);
+                  setDemoInvoices(INITIAL_DEMO_INVOICES);
+                },
+                setRole: (role: UserRole) =>
+                  setDemoProfile((prev) => ({
+                    ...prev,
+                    role,
+                    subBrandId: demoSubBrands[0]?.id || '',
+                  })),
+                addSubBrand: (sb) =>
+                  setDemoSubBrands((prev) => [
+                    ...prev,
+                    {
+                      ...sb,
+                      id: sanitizeId('demo_sb'),
+                      companyId: demoCompany.id,
+                      ownerId: demoProfile.uid,
+                      status: 'active',
+                    },
+                  ]),
+                toggleSubBrand: (id, status) =>
+                  setDemoSubBrands((prev) =>
+                    prev.map((s) => (s.id === id ? { ...s, status } : s))
+                  ),
+                addBatch: (b) =>
+                  setDemoBatches((prev) => [
+                    {
+                      ...b,
+                      id: sanitizeId('demo_bat'),
+                      companyId: demoCompany.id,
+                      ownerId: demoProfile.uid,
+                      status: 'qc_pending',
+                    },
+                    ...prev,
+                  ]),
+                setBatchStatus: (id, status: BatchStatus) =>
+                  setDemoBatches((prev) =>
+                    prev.map((b) => (b.id === id ? { ...b, status } : b))
+                  ),
+                deleteBatch: (id) =>
+                  setDemoBatches((prev) => prev.filter((b) => b.id !== id)),
+                addInvoice: (inv) =>
+                  setDemoInvoices((prev) => [
+                    buildDemoInvoice(
+                      sanitizeId('demo_inv'),
+                      inv.subBrandId,
+                      inv.invoiceNumber,
+                      inv.buyerName,
+                      inv.buyerGstin,
+                      inv.supplyType,
+                      inv.sku,
+                      inv.cases,
+                      inv.ratePerCase,
+                      inv.status
+                    ),
+                    ...prev,
+                  ]),
+                setInvoiceStatus: (id, status: InvoiceStatus) =>
+                  setDemoInvoices((prev) =>
+                    prev.map((i) => (i.id === id ? { ...i, status } : i))
+                  ),
+                deleteInvoice: (id) =>
+                  setDemoInvoices((prev) => prev.filter((i) => i.id !== id)),
+                updateCompany: (data) =>
+                  setDemoCompany((prev) => ({ ...prev, ...data })),
+              }}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </ErrorBoundary>
+  );
+}

@@ -1,0 +1,207 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AquaPulse — Sign In</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="070e4846852ae1d0===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'deep-teal': '#005453',
+        'on-deep-teal': '#FFFFFF',
+        'deep-teal-dark': '#003736',
+        'deep-teal-deepest': '#00201F',
+        'vibrant-aqua': '#16ABA9',
+        'on-vibrant-aqua': '#0B2E2E',
+        'light-aqua': '#C6ECEB',
+        'on-light-aqua': '#0B2E2E',
+        'mist': '#E6EFEF',
+        'on-mist': '#0B2E2E',
+        'surface': '#FFFFFF',
+        'on-surface': '#0B2E2E',
+        'muted': '#5E7A7A',
+        'border-subtle': '#DBE4E3',
+        'border-strong': '#BFC8C7',
+        'success': '#1A875B',
+        'warning': '#9D6D28',
+        'error': '#C94D49',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'md': '12px',
+        'card': '20px',
+        'panel': '28px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section-sm': '48px',
+        'section-lg': '96px',
+        'section-xl': '128px',
+      },
+      fontFamily: {
+        'display': ['"Manrope"', 'sans-serif'],
+        'headline': ['"Manrope"', 'sans-serif'],
+        'title': ['"Manrope"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Fira Code"', 'monospace'],
+      },
+      fontSize: {
+        'display-xl': ['64px', { lineHeight: '70px', letterSpacing: '-1.5px', fontWeight: '600' }],
+        'display-xl-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'display-lg': ['48px', { lineHeight: '54px', letterSpacing: '-1px', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.4px', fontWeight: '600' }],
+        'headline-lg': ['32px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '600' }],
+        'headline-md': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '500ms',
+        'sheet-rise': '700ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'sheet-rise': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.22, 1, 0.36, 1)',
+        'sheet-rise': 'cubic-bezier(0.16, 1, 0.3, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700&amp;family=Inter:wght@400;500;600&amp;family=Fira+Code:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    @keyframes floatSlow {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.55; }
+      50% { transform: translate3d(18px, -24px, 0) scale(1.04); opacity: 0.8; }
+    }
+    @keyframes floatReverse {
+      0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.45; }
+      50% { transform: translate3d(-20px, 20px, 0) scale(0.96); opacity: 0.7; }
+    }
+    .bubble-float-1 { animation: floatSlow 14s ease-in-out infinite; }
+    .bubble-float-2 { animation: floatReverse 18s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .bubble-float-1, .bubble-float-2 { animation: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-deep-teal text-on-surface font-body antialiased">
+  <main class="relative min-h-screen flex items-center justify-center overflow-hidden bg-gradient-to-br from-deep-teal via-deep-teal-dark to-vibrant-aqua p-gutter-md md:p-gutter-xl">
+
+    <!-- Caustic Water Light & Refractive Glass Bubbles Layer -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrAvS04jWtkzFccJTSstxhLtikO9S5oGopj4gq-nzHzbSr1LPG2wgt9viaxiJsLH2VgeS6q4lGKZ_ekFAKBLUbx0HfaZ8MjdfgiqU0UxRZ_eICdZrF1U22ExHL1Gy2HwWnl_4jjC_GxjK42XWy8c31j8bV9DH2baVDmZEt04IkSDjAgp9uiT--c-iMIxw_mEL8B6ozibptxqcGVrlpBz3O8oAnf2L7Ysg3D0r-aaTvgu5JlmBmR-XA" alt aria-hidden="true" class="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-35 mix-blend-screen" data-stitch-original-src="62132c65f7527b69===../../images/hero_bubbles.jpg">
+
+    <!-- Slow-Moving Organic Glass Bubbles -->
+    <div class="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full border border-light-aqua/30 bg-light-aqua/10 backdrop-blur-md bubble-float-1" aria-hidden="true"></div>
+    <div class="pointer-events-none absolute -bottom-28 -right-20 w-[440px] h-[440px] rounded-full border border-on-deep-teal/25 bg-vibrant-aqua/20 backdrop-blur-md bubble-float-2" aria-hidden="true"></div>
+    <div class="pointer-events-none absolute top-1/4 right-1/4 w-36 h-36 rounded-full border border-on-deep-teal/20 bg-on-deep-teal/10 backdrop-blur-sm bubble-float-1" aria-hidden="true"></div>
+
+    <!-- Centered Frosted Glass Card -->
+    <section aria-label="Sign in" class="relative z-10 w-full max-w-md rounded-panel bg-surface/90 backdrop-blur-2xl border border-on-deep-teal/50 p-gutter-xl shadow-2xl space-y-gutter-xl">
+
+      <!-- Logo & Title -->
+      <header class="space-y-gutter-md text-center flex flex-col items-center">
+        <a href="../public-landing/AquaPulseLanding.html" class="inline-flex items-center gap-gutter-sm">
+          <span class="relative inline-flex items-center justify-center w-8 h-8" aria-hidden="true">
+            <span class="w-4 h-4 rounded-sm border-2 border-deep-teal"></span>
+            <span class="w-4 h-4 rounded-full bg-vibrant-aqua -ml-1.5"></span>
+          </span>
+          <span class="font-headline text-headline-md text-deep-teal tracking-wide uppercase" data-design-text-token="headline-md">AquaPulse</span>
+        </a>
+        <div class="space-y-gutter-xs">
+          <h1 class="font-headline text-headline-lg text-deep-teal" data-design-text-token="headline-lg">Welcome back</h1>
+          <p class="font-body text-body-sm text-deep-teal" data-design-text-token="body-sm">Sign in to your bottling plant &amp; GST workspace</p>
+        </div>
+      </header>
+
+      <!-- Login Form -->
+      <form id="login-form" class="space-y-gutter-md" action="../admin-dashboard/AquaPulseAdminDashboard.html" method="get">
+        <div>
+          <label for="login-email" class="block font-label text-label-lg text-deep-teal mb-gutter-xs">Email</label>
+          <input id="login-email" type="email" required value="rajesh@sahyadriwaters.in" placeholder="you@company.in" class="w-full rounded-md border border-border-strong bg-surface px-gutter-md py-gutter-sm font-body text-body-md text-on-surface focus:border-deep-teal focus:ring-deep-teal">
+        </div>
+
+        <div>
+          <label for="login-password" class="block font-label text-label-lg text-deep-teal mb-gutter-xs">Password</label>
+          <div class="relative">
+            <input id="login-password" type="password" required value="AquaPulse#2026" class="w-full rounded-md border border-border-strong bg-surface px-gutter-md py-gutter-sm pr-gutter-xl font-body text-body-md text-on-surface focus:border-deep-teal focus:ring-deep-teal">
+            <button id="toggle-pw" type="button" aria-label="Show password" class="absolute inset-y-0 right-0 px-gutter-md flex items-center text-deep-teal">
+              <span id="toggle-pw-icon" class="material-symbols-outlined text-title-lg" aria-hidden="true">visibility</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-gutter-sm pt-gutter-xs">
+          <label class="inline-flex items-center gap-gutter-sm cursor-pointer">
+            <input type="checkbox" checked class="rounded border-border-strong text-deep-teal focus:ring-deep-teal">
+            <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Remember me</span>
+          </label>
+          <a href="#forgot" class="font-label text-label-sm text-deep-teal hover:underline" data-design-text-token="label-sm">Forgot password?</a>
+        </div>
+
+        <button type="submit" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="w-full inline-flex items-center justify-center rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-gutter-xl py-gutter-md font-label text-label-lg hover:scale-[1.01] active:scale-[0.99] transition-transform duration-state-change">
+          <span data-design-text-token="label-lg">Sign in</span>
+        </button>
+      </form>
+
+      <!-- Role-Based Redirect Note & Registration Link -->
+      <footer class="space-y-gutter-md border-t border-border-subtle pt-gutter-md">
+        <div class="rounded-card bg-mist p-gutter-md flex items-start gap-gutter-sm">
+          <span class="material-symbols-outlined text-deep-teal text-body-lg shrink-0 mt-0.5" aria-hidden="true">admin_panel_settings</span>
+          <p class="font-body text-body-sm text-deep-teal" data-design-text-token="body-sm">
+            Admins and sub-brand owners use the same login and are redirected automatically by role.
+          </p>
+        </div>
+
+        <p class="text-center font-body text-body-sm text-deep-teal" data-design-text-token="body-sm">
+          New bottling plant?
+          <a href="../company-registration/AquaPulseRegistration.html" class="font-label text-label-sm text-deep-teal underline ml-gutter-xs">Register your company</a>
+        </p>
+      </footer>
+
+    </section>
+
+  </main>
+
+  <script>
+    (function () {
+      var pw = document.getElementById('login-password');
+      var btn = document.getElementById('toggle-pw');
+      var icon = document.getElementById('toggle-pw-icon');
+      if (pw && btn && icon) {
+        btn.addEventListener('click', function () {
+          var isHidden = pw.type === 'password';
+          pw.type = isHidden ? 'text' : 'password';
+          icon.textContent = isHidden ? 'visibility_off' : 'visibility';
+          btn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

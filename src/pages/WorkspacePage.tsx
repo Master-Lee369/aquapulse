@@ -1,0 +1,1214 @@
+import React, { useMemo, useState } from 'react';
+import { signOut, type User } from 'firebase/auth';
+import { Link } from 'react-router-dom';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { AquaPulseLogo } from '../components/AquaPulseLogo';
+import { InvoicePreviewModal } from '../components/workspace/InvoicePreviewModal';
+import {
+  AddBatchModal,
+  AddInvoiceModal,
+  AddSubBrandModal,
+} from '../components/workspace/WorkspaceModals';
+import { auth } from '../firebase';
+import {
+  createBatchRecord,
+  createGstInvoiceRecord,
+  createSubBrandRecord,
+  deleteBatchRecord,
+  deleteInvoiceRecord,
+  seedSamplePlantRecords,
+  toggleSubBrandStatus,
+  updateBatchStatus,
+  updateCompanyDetails,
+  updateInvoiceStatus,
+  updateUserRole,
+} from '../services/aquapulseData';
+import type {
+  BatchStatus,
+  Company,
+  GstInvoice,
+  InvoiceStatus,
+  ProductionBatch,
+  SubBrand,
+  UserProfile,
+  UserRole,
+} from '../types/aquapulse';
+import { calculateGstBreakup, formatInr, formatNumber, GSTIN_REGEX, PACKAGED_WATER_HSN } from '../utils/gst';
+
+type NavTab = 'overview' | 'production' | 'subbrands' | 'invoices' | 'settings';
+
+interface WorkspacePageProps {
+  currentUser: User | null;
+  profile: UserProfile;
+  company: Company;
+  subBrands: SubBrand[];
+  batches: ProductionBatch[];
+  invoices: GstInvoice[];
+  isDemoMode: boolean;
+  onExitDemo?: () => void;
+  onDemoMutate?: {
+    seed: () => void;
+    setRole: (role: UserRole) => void;
+    addSubBrand: (sb: Omit<SubBrand, 'id' | 'companyId' | 'ownerId' | 'status'>) => void;
+    toggleSubBrand: (id: string, status: 'active' | 'paused') => void;
+    addBatch: (b: Omit<ProductionBatch, 'id' | 'companyId' | 'ownerId' | 'status'>) => void;
+    setBatchStatus: (id: string, status: BatchStatus) => void;
+    deleteBatch: (id: string) => void;
+    addInvoice: (inv: {
+      subBrandId: string;
+      invoiceNumber: string;
+      buyerName: string;
+      buyerGstin: string;
+      supplyType: 'intra_state' | 'inter_state';
+      sku: string;
+      cases: number;
+      ratePerCase: number;
+      status: InvoiceStatus;
+    }) => void;
+    setInvoiceStatus: (id: string, status: InvoiceStatus) => void;
+    deleteInvoice: (id: string) => void;
+    updateCompany: (data: Omit<Company, 'id' | 'ownerId'>) => void;
+  };
+  onProfileChange?: (profile: UserProfile) => void;
+  onCompanyChange?: (company: Company) => void;
+}
+
+export const WorkspacePage: React.FC<WorkspacePageProps> = ({
+  currentUser,
+  profile,
+  company,
+  subBrands,
+  batches,
+  invoices,
+  isDemoMode,
+  onExitDemo,
+  onDemoMutate,
+  onProfileChange,
+  onCompanyChange,
+}) => {
+  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Filters
+  const [batchSearch, setBatchSearch] = useState('');
+  const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | BatchStatus>('all');
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'all' | InvoiceStatus>('all');
+
+  // Modals
+  const [showAddSubBrand, setShowAddSubBrand] = useState(false);
+  const [showAddBatch, setShowAddBatch] = useState(false);
+  const [showAddInvoice, setShowAddInvoice] = useState(false);
+  const [previewInvoice, setPreviewInvoice] = useState<GstInvoice | null>(null);
+  const [seeding, setSeeding] = useState(false);
+
+  // Settings form state
+  const [settingsName, setSettingsName] = useState(company.name);
+  const [settingsGstin, setSettingsGstin] = useState(company.gstin);
+  const [settingsCity, setSettingsCity] = useState(company.city);
+  const [settingsState, setSettingsState] = useState(company.state);
+  const [settingsBis, setSettingsBis] = useState(company.bisLicense);
+  const [settingsFssai, setSettingsFssai] = useState(company.fssaiLicense);
+  const [settingsPlantCode, setSettingsPlantCode] = useState(company.plantCode);
+  const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+
+  const isSubBrandView = profile.role === 'sub_brand_owner';
+  const activeSubBrandId = useMemo(() => {
+    if (!isSubBrandView) return null;
+    if (profile.subBrandId && subBrands.some((s) => s.id === profile.subBrandId)) {
+      return profile.subBrandId;
+    }
+    return subBrands[0]?.id || null;
+  }, [isSubBrandView, profile.subBrandId, subBrands]);
+
+  const scopedBatches = useMemo(() => {
+    if (!activeSubBrandId) return batches;
+    return batches.filter((b) => b.subBrandId === activeSubBrandId);
+  }, [batches, activeSubBrandId]);
+
+  const scopedInvoices = useMemo(() => {
+    if (!activeSubBrandId) return invoices;
+    return invoices.filter((inv) => inv.subBrandId === activeSubBrandId);
+  }, [invoices, activeSubBrandId]);
+
+  const scopedSubBrands = useMemo(() => {
+    if (!activeSubBrandId) return subBrands;
+    return subBrands.filter((s) => s.id === activeSubBrandId);
+  }, [subBrands, activeSubBrandId]);
+
+  const metrics = useMemo(() => {
+    const activeInvoices = scopedInvoices.filter((i) => i.status !== 'cancelled');
+    const taxableTurnover = activeInvoices.reduce((acc, i) => acc + i.taxableValue, 0);
+    const totalGst = activeInvoices.reduce(
+      (acc, i) => acc + i.cgstAmount + i.sgstAmount + i.igstAmount,
+      0
+    );
+    const totalCases = scopedBatches.reduce((acc, b) => acc + b.casesProduced, 0);
+    const passedQc = scopedBatches.filter((b) => b.status !== 'qc_pending').length;
+    const qcRate = scopedBatches.length > 0 ? Math.round((passedQc / scopedBatches.length) * 100) : 0;
+    return { taxableTurnover, totalGst, totalCases, qcRate };
+  }, [scopedInvoices, scopedBatches]);
+
+  const chartData = useMemo(() => {
+    return scopedSubBrands.map((sb) => {
+      const sbCases = scopedBatches
+        .filter((b) => b.subBrandId === sb.id)
+        .reduce((acc, b) => acc + b.casesProduced, 0);
+      const sbGst = scopedInvoices
+        .filter((i) => i.subBrandId === sb.id && i.status !== 'cancelled')
+        .reduce((acc, i) => acc + i.cgstAmount + i.sgstAmount + i.igstAmount, 0);
+      return {
+        name: sb.brandName,
+        cases: sbCases,
+        gstInr: Math.round(sbGst),
+      };
+    });
+  }, [scopedSubBrands, scopedBatches, scopedInvoices]);
+
+  const filteredBatches = useMemo(() => {
+    return scopedBatches.filter((b) => {
+      const matchesStatus = batchStatusFilter === 'all' || b.status === batchStatusFilter;
+      const q = batchSearch.trim().toLowerCase();
+      const matchesQuery =
+        !q ||
+        b.batchCode.toLowerCase().includes(q) ||
+        b.subBrandName.toLowerCase().includes(q) ||
+        b.sku.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [scopedBatches, batchStatusFilter, batchSearch]);
+
+  const filteredInvoices = useMemo(() => {
+    return scopedInvoices.filter((inv) => {
+      const matchesStatus = invoiceStatusFilter === 'all' || inv.status === invoiceStatusFilter;
+      const q = invoiceSearch.trim().toLowerCase();
+      const matchesQuery =
+        !q ||
+        inv.invoiceNumber.toLowerCase().includes(q) ||
+        inv.buyerName.toLowerCase().includes(q) ||
+        inv.buyerGstin.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [scopedInvoices, invoiceStatusFilter, invoiceSearch]);
+
+  const handleSeedData = async () => {
+    setSeeding(true);
+    try {
+      if (isDemoMode && onDemoMutate) {
+        onDemoMutate.seed();
+      } else if (currentUser) {
+        await seedSamplePlantRecords(company.id, currentUser.uid);
+      }
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const handleRoleSwitch = async (nextRole: UserRole) => {
+    if (isDemoMode && onDemoMutate) {
+      onDemoMutate.setRole(nextRole);
+    } else if (currentUser) {
+      await updateUserRole(currentUser.uid, nextRole, subBrands[0]?.id || '');
+      onProfileChange?.({ ...profile, role: nextRole, subBrandId: subBrands[0]?.id || '' });
+    }
+    if (nextRole === 'sub_brand_owner' && activeTab === 'settings') {
+      setActiveTab('overview');
+    }
+  };
+
+  const exportGstr1Csv = () => {
+    const headers = [
+      'Invoice Number',
+      'Buyer Name',
+      'Buyer GSTIN',
+      'HSN',
+      'Supply Type',
+      'Cases',
+      'Taxable Value (INR)',
+      'CGST (INR)',
+      'SGST (INR)',
+      'IGST (INR)',
+      'Total (INR)',
+      'Status',
+    ];
+    const rows = filteredInvoices.map((inv) => [
+      inv.invoiceNumber,
+      `"${inv.buyerName.replace(/"/g, '""')}"`,
+      inv.buyerGstin,
+      inv.hsnCode,
+      inv.supplyType,
+      inv.cases,
+      inv.taxableValue,
+      inv.cgstAmount,
+      inv.sgstAmount,
+      inv.igstAmount,
+      inv.totalAmount,
+      inv.status,
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${company.plantCode}_GSTR1_Invoices.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSettingsNotice(null);
+    const cleanGstin = settingsGstin.trim().toUpperCase();
+    if (!GSTIN_REGEX.test(cleanGstin)) {
+      setSettingsNotice('Please enter a valid 15-character GSTIN.');
+      return;
+    }
+    const payload = {
+      name: settingsName,
+      gstin: cleanGstin,
+      city: settingsCity,
+      state: settingsState,
+      bisLicense: settingsBis,
+      fssaiLicense: settingsFssai,
+      plantCode: settingsPlantCode,
+    };
+    if (isDemoMode && onDemoMutate) {
+      onDemoMutate.updateCompany(payload);
+      setSettingsNotice('Plant settings updated in preview workspace.');
+    } else {
+      await updateCompanyDetails(company.id, payload);
+      onCompanyChange?.({ ...company, ...payload });
+      setSettingsNotice('Plant settings saved to Firestore.');
+    }
+  };
+
+  const navItems: Array<{ id: NavTab; label: string; icon: string }> = [
+    { id: 'overview', label: 'Overview', icon: 'dashboard' },
+    { id: 'production', label: 'Production & QC', icon: 'precision_manufacturing' },
+    { id: 'subbrands', label: 'Sub-Brands', icon: 'water_bottle' },
+    { id: 'invoices', label: 'GST Invoices', icon: 'receipt_long' },
+    ...(!isSubBrandView ? [{ id: 'settings' as NavTab, label: 'Plant Settings', icon: 'tune' }] : []),
+  ];
+
+  const activeSectionTitle = navItems.find((n) => n.id === activeTab)?.label || 'Overview';
+
+  return (
+    <div className="min-h-screen bg-mist text-on-surface flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-surface border-r border-border-subtle justify-between">
+        <div>
+          <div className="px-6 py-5 border-b border-border-subtle">
+            <Link to="/landing" className="inline-flex">
+              <AquaPulseLogo size="sm" />
+            </Link>
+            <div className="mt-4 space-y-0.5">
+              <p className="text-sm font-semibold text-deep-teal truncate">{company.name}</p>
+              <p className="font-mono text-xs text-muted">{company.gstin}</p>
+            </div>
+          </div>
+
+          <nav className="p-3 space-y-1" aria-label="Workspace navigation">
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-md text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-light-aqua/60 text-deep-teal font-semibold'
+                      : 'text-muted hover:bg-mist hover:text-deep-teal'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-lg shrink-0" aria-hidden="true">
+                    {item.icon}
+                  </span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-border-subtle space-y-3">
+          <div className="rounded-card bg-mist p-3 space-y-2">
+            <p className="text-xs font-semibold text-deep-teal">Role View</p>
+            <div className="grid grid-cols-2 gap-1 bg-surface p-1 rounded-md border border-border-subtle">
+              <button
+                type="button"
+                onClick={() => handleRoleSwitch('plant_admin')}
+                className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  profile.role === 'plant_admin'
+                    ? 'bg-deep-teal text-on-deep-teal'
+                    : 'text-muted hover:text-deep-teal'
+                }`}
+              >
+                Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRoleSwitch('sub_brand_owner')}
+                className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  profile.role === 'sub_brand_owner'
+                    ? 'bg-deep-teal text-on-deep-teal'
+                    : 'text-muted hover:text-deep-teal'
+                }`}
+              >
+                Sub-Brand
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-deep-teal truncate">{profile.displayName}</p>
+              <p className="text-[11px] text-muted truncate">
+                {isDemoMode ? 'Sample Plant Preview' : 'Synced Workspace'}
+              </p>
+            </div>
+            {isDemoMode && onExitDemo ? (
+              <button
+                type="button"
+                onClick={onExitDemo}
+                className="text-xs font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
+              >
+                Sign In
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void signOut(auth)}
+                className="text-xs font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
+              >
+                Sign Out
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-deep-teal-deepest/40"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-50 w-64 bg-surface h-full flex flex-col justify-between p-4 border-r border-border-subtle">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <AquaPulseLogo size="sm" />
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  className="p-1 text-muted hover:text-deep-teal"
+                  aria-label="Close menu"
+                >
+                  <span className="material-symbols-outlined text-xl">close</span>
+                </button>
+              </div>
+              <nav className="space-y-1">
+                {navItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium ${
+                      activeTab === item.id ? 'bg-light-aqua/60 text-deep-teal font-semibold' : 'text-muted'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-lg">{item.icon}</span>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </nav>
+            </div>
+            <div className="border-t border-border-subtle pt-3 flex items-center justify-between">
+              <span className="text-xs font-semibold text-deep-teal">{profile.displayName}</span>
+              <button
+                type="button"
+                onClick={() => (isDemoMode && onExitDemo ? onExitDemo() : void signOut(auth))}
+                className="text-xs font-semibold text-deep-teal underline"
+              >
+                {isDemoMode ? 'Sign In' : 'Sign Out'}
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="bg-surface border-b border-border-subtle px-6 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden p-1.5 rounded-md border border-border-subtle text-deep-teal"
+            >
+              <span className="material-symbols-outlined text-xl" aria-hidden="true">
+                menu
+              </span>
+            </button>
+            <div className="min-w-0">
+              <p className="text-xs text-muted truncate">
+                {company.name} / {isSubBrandView ? 'Sub-Brand Owner Portal' : 'Plant Admin Console'}
+              </p>
+              <h1 className="font-headline text-xl font-semibold text-deep-teal truncate">
+                {activeSectionTitle}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {activeTab === 'production' && (
+              <button
+                type="button"
+                onClick={() => setShowAddBatch(true)}
+                disabled={subBrands.length === 0}
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                + Log Batch
+              </button>
+            )}
+            {activeTab === 'subbrands' && (
+              <button
+                type="button"
+                onClick={() => setShowAddSubBrand(true)}
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
+              >
+                + Add Sub-Brand
+              </button>
+            )}
+            {(activeTab === 'overview' || activeTab === 'invoices') && (
+              <button
+                type="button"
+                onClick={() => setShowAddInvoice(true)}
+                disabled={subBrands.length === 0}
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                + New GST Invoice
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 p-6 max-w-[1280px] w-full mx-auto space-y-6">
+          {/* Empty Onboarding Banner when no sub-brands/batches exist */}
+          {subBrands.length === 0 && (
+            <div className="rounded-panel bg-surface border border-border-subtle p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+              <div className="space-y-1.5">
+                <h2 className="font-headline text-xl font-semibold text-deep-teal">
+                  Your bottling plant workspace is ready
+                </h2>
+                <p className="text-sm text-muted max-w-xl">
+                  Add your first OEM sub-brand partner to start logging batches and issuing HSN {PACKAGED_WATER_HSN} GST invoices, or load sample Sahyadri Waters records to explore.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleSeedData()}
+                  disabled={seeding}
+                  className="rounded-full bg-deep-teal text-on-deep-teal px-5 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-deep-teal-dark transition-colors disabled:opacity-60"
+                >
+                  {seeding ? 'Loading records...' : 'Load Sample Plant Data'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddSubBrand(true)}
+                  className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer hover:opacity-90"
+                >
+                  + Add Sub-Brand
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* OVERVIEW TAB */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
+                  <p className="text-xs font-medium text-muted">Taxable Turnover</p>
+                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
+                    {formatInr(metrics.taxableTurnover)}
+                  </p>
+                  <p className="text-xs text-muted">Active HSN {PACKAGED_WATER_HSN} dispatches</p>
+                </div>
+
+                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
+                  <p className="text-xs font-medium text-muted">GST Collected (18%)</p>
+                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
+                    {formatInr(metrics.totalGst)}
+                  </p>
+                  <p className="text-xs text-muted">CGST + SGST &amp; IGST breakup</p>
+                </div>
+
+                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
+                  <p className="text-xs font-medium text-muted">Cases Bottled</p>
+                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
+                    {formatNumber(metrics.totalCases)}
+                  </p>
+                  <p className="text-xs text-muted">Across {scopedBatches.length} logged runs</p>
+                </div>
+
+                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
+                  <p className="text-xs font-medium text-muted">BIS QC Clearance</p>
+                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
+                    {metrics.qcRate}%
+                  </p>
+                  <p className="text-xs text-muted">Target TDS 50–100 ppm · pH 6.5–8.5</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-7 rounded-panel bg-surface border border-border-subtle p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h2 className="font-headline text-base font-semibold text-deep-teal">
+                        Production Output by Sub-Brand
+                      </h2>
+                      <p className="text-xs text-muted">Cases bottled vs. GST accrued (INR)</p>
+                    </div>
+                  </div>
+                  {chartData.length > 0 ? (
+                    <div className="h-64 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#DBE4E3" />
+                          <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#5E7A7A' }} />
+                          <YAxis tick={{ fontSize: 12, fill: '#5E7A7A' }} />
+                          <Tooltip />
+                          <Bar dataKey="cases" name="Cases Produced" fill="#005453" radius={[6, 6, 0, 0]} />
+                          <Bar dataKey="gstInr" name="GST Accrued (INR)" fill="#16ABA9" radius={[6, 6, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <div className="h-56 flex items-center justify-center text-sm text-muted border border-dashed border-border-subtle rounded-card">
+                      Log sub-brands and batches to visualize output by brand.
+                    </div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-5 rounded-panel bg-surface border border-border-subtle p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-headline text-base font-semibold text-deep-teal">
+                      Recent Batches &amp; Lab Readings
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('production')}
+                      className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                    >
+                      View all
+                    </button>
+                  </div>
+
+                  {scopedBatches.length > 0 ? (
+                    <div className="divide-y divide-border-subtle">
+                      {scopedBatches.slice(0, 4).map((b) => (
+                        <div key={b.id} className="py-3 flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <p className="font-mono text-xs font-semibold text-deep-teal">{b.batchCode}</p>
+                            <p className="text-xs text-muted truncate">
+                              {b.subBrandName} · {b.sku}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-mono tabular-nums text-xs font-medium text-on-surface">
+                              {formatNumber(b.casesProduced)} cases
+                            </p>
+                            <p className="font-mono text-[11px] text-muted">
+                              TDS {b.tdsPpm} ppm · pH {b.phLevel}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-muted py-12 text-center">No batches logged yet.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* PRODUCTION & QC TAB */}
+          {activeTab === 'production' && (
+            <div className="rounded-panel bg-surface border border-border-subtle overflow-hidden">
+              <div className="p-4 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <input
+                  type="search"
+                  value={batchSearch}
+                  onChange={(e) => setBatchSearch(e.target.value)}
+                  placeholder="Search batch code, sub-brand, or SKU..."
+                  className="w-full sm:w-72 rounded-md border border-border-strong px-3.5 py-2 text-sm focus:border-deep-teal focus:outline-none"
+                />
+                <div className="flex items-center gap-1 p-1 bg-mist rounded-lg overflow-x-auto">
+                  {(['all', 'qc_pending', 'approved', 'dispatched'] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => setBatchStatusFilter(status)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer ${
+                        batchStatusFilter === status
+                          ? 'bg-surface text-deep-teal shadow-sm font-semibold'
+                          : 'text-muted hover:text-deep-teal'
+                      }`}
+                    >
+                      {status === 'all'
+                        ? 'All'
+                        : status === 'qc_pending'
+                        ? 'QC Pending'
+                        : status === 'approved'
+                        ? 'Approved'
+                        : 'Dispatched'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredBatches.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                        <th className="py-3 px-4 font-medium">Batch Code</th>
+                        <th className="py-3 px-4 font-medium">Sub-Brand / SKU</th>
+                        <th className="py-3 px-4 font-medium text-right">Cases</th>
+                        <th className="py-3 px-4 font-medium text-right">TDS (ppm)</th>
+                        <th className="py-3 px-4 font-medium text-right">pH</th>
+                        <th className="py-3 px-4 font-medium">QC State</th>
+                        <th className="py-3 px-4 font-medium text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-subtle text-sm">
+                      {filteredBatches.map((b) => (
+                        <tr key={b.id} className="hover:bg-mist/30 transition-colors">
+                          <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
+                            {b.batchCode}
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="font-medium text-on-surface">{b.subBrandName}</p>
+                            <p className="text-xs text-muted">{b.sku}</p>
+                          </td>
+                          <td className="py-3 px-4 font-mono tabular-nums text-right">
+                            {formatNumber(b.casesProduced)}
+                          </td>
+                          <td className="py-3 px-4 font-mono tabular-nums text-right">{b.tdsPpm}</td>
+                          <td className="py-3 px-4 font-mono tabular-nums text-right">{b.phLevel}</td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                                b.status === 'dispatched'
+                                  ? 'text-success'
+                                  : b.status === 'approved'
+                                  ? 'text-deep-teal'
+                                  : 'text-warning'
+                              }`}
+                            >
+                              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                                {b.status === 'dispatched'
+                                  ? 'local_shipping'
+                                  : b.status === 'approved'
+                                  ? 'verified'
+                                  : 'science'}
+                              </span>
+                              <span>
+                                {b.status === 'qc_pending'
+                                  ? 'QC Pending'
+                                  : b.status === 'approved'
+                                  ? 'Approved'
+                                  : 'Dispatched'}
+                              </span>
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                            {b.status === 'qc_pending' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isDemoMode && onDemoMutate
+                                    ? onDemoMutate.setBatchStatus(b.id, 'approved')
+                                    : void updateBatchStatus(company.id, b.id, 'approved')
+                                }
+                                className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                              >
+                                Approve QC
+                              </button>
+                            )}
+                            {b.status === 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isDemoMode && onDemoMutate
+                                    ? onDemoMutate.setBatchStatus(b.id, 'dispatched')
+                                    : void updateBatchStatus(company.id, b.id, 'dispatched')
+                                }
+                                className="text-xs font-semibold text-success hover:underline cursor-pointer"
+                              >
+                                Dispatch
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                isDemoMode && onDemoMutate
+                                  ? onDemoMutate.deleteBatch(b.id)
+                                  : void deleteBatchRecord(company.id, b.id)
+                              }
+                              className="text-xs font-medium text-error hover:underline cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-12 text-center space-y-3">
+                  <p className="text-sm text-muted">No production batches match your current filter.</p>
+                  {subBrands.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddBatch(true)}
+                      className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      Log First Batch
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SUB-BRANDS TAB */}
+          {activeTab === 'subbrands' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {scopedSubBrands.length > 0 ? (
+                scopedSubBrands.map((sb) => {
+                  const produced = scopedBatches
+                    .filter((b) => b.subBrandId === sb.id)
+                    .reduce((acc, b) => acc + b.casesProduced, 0);
+                  const pct = Math.min(100, Math.round((produced / sb.monthlyQuotaCases) * 100));
+                  return (
+                    <div
+                      key={sb.id}
+                      className="rounded-panel bg-surface border border-border-subtle p-6 flex flex-col justify-between space-y-5"
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <h2 className="font-headline text-lg font-semibold text-deep-teal">
+                            {sb.brandName}
+                          </h2>
+                          <p className="text-xs text-muted mt-0.5">
+                            {sb.partnerContact} · {sb.primarySku}
+                          </p>
+                          <p className="font-mono text-xs text-muted mt-1">GSTIN: {sb.gstin}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextStatus = sb.status === 'active' ? 'paused' : 'active';
+                            if (isDemoMode && onDemoMutate) {
+                              onDemoMutate.toggleSubBrand(sb.id, nextStatus);
+                            } else {
+                              void toggleSubBrandStatus(company.id, sb.id, nextStatus);
+                            }
+                          }}
+                          className={`text-xs font-semibold px-3 py-1 rounded-md border cursor-pointer whitespace-nowrap ${
+                            sb.status === 'active'
+                              ? 'border-success/30 text-success bg-success/5'
+                              : 'border-warning/30 text-warning bg-warning/5'
+                          }`}
+                        >
+                          {sb.status === 'active' ? 'Active' : 'Paused'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-muted">Monthly Quota Utilization</span>
+                          <span className="font-mono tabular-nums font-medium text-deep-teal">
+                            {formatNumber(produced)} / {formatNumber(sb.monthlyQuotaCases)} cases ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-mist overflow-hidden">
+                          <div
+                            className="h-full bg-vibrant-aqua transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between border-t border-border-subtle pt-4 text-xs">
+                        <span className="text-muted">Contract Bottling Rate</span>
+                        <span className="font-mono tabular-nums font-semibold text-deep-teal">
+                          {formatInr(sb.ratePerCase)} / case
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="md:col-span-2 rounded-panel bg-surface border border-border-subtle p-12 text-center space-y-3">
+                  <p className="text-sm text-muted">No OEM sub-brands registered under this plant yet.</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSubBrand(true)}
+                    className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    + Add First Sub-Brand
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* GST INVOICES TAB */}
+          {activeTab === 'invoices' && (
+            <div className="rounded-panel bg-surface border border-border-subtle overflow-hidden">
+              <div className="p-4 border-b border-border-subtle flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <input
+                    type="search"
+                    value={invoiceSearch}
+                    onChange={(e) => setInvoiceSearch(e.target.value)}
+                    placeholder="Search invoice no, buyer, or GSTIN..."
+                    className="w-full sm:w-72 rounded-md border border-border-strong px-3.5 py-2 text-sm focus:border-deep-teal focus:outline-none"
+                  />
+                  <div className="flex items-center gap-1 p-1 bg-mist rounded-lg overflow-x-auto">
+                    {(['all', 'draft', 'issued', 'paid', 'cancelled'] as const).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        onClick={() => setInvoiceStatusFilter(status)}
+                        className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize whitespace-nowrap cursor-pointer ${
+                          invoiceStatusFilter === status
+                            ? 'bg-surface text-deep-teal shadow-sm font-semibold'
+                            : 'text-muted hover:text-deep-teal'
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={exportGstr1Csv}
+                  disabled={filteredInvoices.length === 0}
+                  className="rounded-full border border-border-strong bg-surface px-4 py-2 text-xs font-semibold text-deep-teal hover:bg-mist transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                >
+                  Export GSTR-1 CSV
+                </button>
+              </div>
+
+              {filteredInvoices.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                        <th className="py-3 px-4 font-medium">Invoice #</th>
+                        <th className="py-3 px-4 font-medium">Buyer &amp; GSTIN</th>
+                        <th className="py-3 px-4 font-medium">Supply</th>
+                        <th className="py-3 px-4 font-medium text-right">Taxable</th>
+                        <th className="py-3 px-4 font-medium text-right">GST (18%)</th>
+                        <th className="py-3 px-4 font-medium text-right">Total</th>
+                        <th className="py-3 px-4 font-medium">Status</th>
+                        <th className="py-3 px-4 font-medium text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-subtle text-sm">
+                      {filteredInvoices.map((inv) => {
+                        const gstTotal = inv.cgstAmount + inv.sgstAmount + inv.igstAmount;
+                        return (
+                          <tr key={inv.id} className="hover:bg-mist/30 transition-colors">
+                            <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
+                              {inv.invoiceNumber}
+                            </td>
+                            <td className="py-3 px-4">
+                              <p className="font-medium text-on-surface">{inv.buyerName}</p>
+                              <p className="font-mono text-xs text-muted">{inv.buyerGstin}</p>
+                            </td>
+                            <td className="py-3 px-4 text-xs text-muted whitespace-nowrap">
+                              {inv.supplyType === 'intra_state' ? 'CGST + SGST' : 'IGST'}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                              {formatInr(inv.taxableValue)}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                              {formatInr(gstTotal)}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right font-semibold text-deep-teal whitespace-nowrap">
+                              {formatInr(inv.totalAmount)}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 text-xs font-semibold capitalize ${
+                                  inv.status === 'paid'
+                                    ? 'text-success'
+                                    : inv.status === 'cancelled'
+                                    ? 'text-error'
+                                    : inv.status === 'issued'
+                                    ? 'text-deep-teal'
+                                    : 'text-warning'
+                                }`}
+                              >
+                                <span className="material-symbols-outlined text-base" aria-hidden="true">
+                                  {inv.status === 'paid'
+                                    ? 'check_circle'
+                                    : inv.status === 'cancelled'
+                                    ? 'cancel'
+                                    : 'description'}
+                                </span>
+                                <span>{inv.status}</span>
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2.5">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewInvoice(inv)}
+                                className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                              >
+                                Preview
+                              </button>
+                              {inv.status === 'draft' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isDemoMode && onDemoMutate
+                                      ? onDemoMutate.setInvoiceStatus(inv.id, 'issued')
+                                      : void updateInvoiceStatus(company.id, inv.id, 'issued')
+                                  }
+                                  className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                                >
+                                  Issue
+                                </button>
+                              )}
+                              {inv.status === 'issued' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isDemoMode && onDemoMutate
+                                      ? onDemoMutate.setInvoiceStatus(inv.id, 'paid')
+                                      : void updateInvoiceStatus(company.id, inv.id, 'paid')
+                                  }
+                                  className="text-xs font-semibold text-success hover:underline cursor-pointer"
+                                >
+                                  Mark Paid
+                                </button>
+                              )}
+                              {inv.status !== 'paid' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isDemoMode && onDemoMutate
+                                      ? onDemoMutate.deleteInvoice(inv.id)
+                                      : void deleteInvoiceRecord(company.id, inv.id)
+                                  }
+                                  className="text-xs font-medium text-error hover:underline cursor-pointer"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-12 text-center space-y-3">
+                  <p className="text-sm text-muted">No GST invoices found for the selected filter.</p>
+                  {subBrands.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddInvoice(true)}
+                      className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      Create First GST Invoice
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SETTINGS TAB */}
+          {activeTab === 'settings' && !isSubBrandView && (
+            <form
+              onSubmit={handleSaveSettings}
+              className="max-w-2xl rounded-panel bg-surface border border-border-subtle p-6 lg:p-8 space-y-5"
+            >
+              <div>
+                <h2 className="font-headline text-lg font-semibold text-deep-teal">
+                  Bottling Plant &amp; Statutory Profile
+                </h2>
+                <p className="text-xs text-muted mt-0.5">
+                  These credentials appear on your HSN {PACKAGED_WATER_HSN} GST tax invoices and GSTR-1 exports.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-deep-teal mb-1">Company Legal Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={settingsName}
+                    onChange={(e) => setSettingsName(e.target.value)}
+                    className="w-full rounded-md border border-border-strong px-3.5 py-2 text-sm focus:border-deep-teal focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-deep-teal mb-1">GSTIN</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={15}
+                    value={settingsGstin}
+                    onChange={(e) => setSettingsGstin(e.target.value.toUpperCase())}
+                    className="w-full rounded-md border border-border-strong px-3.5 py-2 font-mono text-sm uppercase focus:border-deep-teal focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-deep-teal mb-1">Plant Code</label>
+                  <input
+                    type="text"
+                    required
+                    value={settingsPlantCode}
+                    onChange={(e) => setSettingsPlantCode(e.target.value.toUpperCase())}
+                    className="w-full rounded-md border border-border-strong px-3.5 py-2 font-mono text-sm uppercase focus:border-deep-teal focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-deep-teal mb-1">City</label>
+                  <input
+                    type="text"
+                    required
+                    value={settingsCity}
+                    onChange={(e) => setSettingsCity(e.target.value)}
+                    className="w-full rounded-md border border-border-strong px-3.5 py-2 text-sm focus:border-deep-teal focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-deep-teal mb-1">State</label>
+                  <input
+                    type="text"
+                    required
+                    value={settingsState}
+                    onChange={(e) => setSettingsState(e.target.value)}
+                    className="w-full rounded-md border border-border-strong px-3.5 py-2 text-sm focus:border-deep-teal focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-deep-teal mb-1">BIS License</label>
+                  <input
+                    type="text"
+                    required
+                    value={settingsBis}
+                    onChange={(e) => setSettingsBis(e.target.value)}
+                    className="w-full rounded-md border border-border-strong px-3.5 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-deep-teal mb-1">FSSAI License</label>
+                  <input
+                    type="text"
+                    required
+                    value={settingsFssai}
+                    onChange={(e) => setSettingsFssai(e.target.value)}
+                    className="w-full rounded-md border border-border-strong px-3.5 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {settingsNotice && (
+                <div className="rounded-md bg-mist px-4 py-2.5 text-xs text-deep-teal" role="status">
+                  {settingsNotice}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2.5 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                >
+                  Save Plant Details
+                </button>
+              </div>
+            </form>
+          )}
+        </main>
+      </div>
+
+      {/* Modals */}
+      {showAddSubBrand && (
+        <AddSubBrandModal
+          onClose={() => setShowAddSubBrand(false)}
+          onSubmit={async (data) => {
+            if (isDemoMode && onDemoMutate) {
+              onDemoMutate.addSubBrand(data);
+            } else if (currentUser) {
+              await createSubBrandRecord(company.id, currentUser.uid, data);
+            }
+          }}
+        />
+      )}
+
+      {showAddBatch && (
+        <AddBatchModal
+          subBrands={subBrands}
+          onClose={() => setShowAddBatch(false)}
+          onSubmit={async (data) => {
+            if (isDemoMode && onDemoMutate) {
+              onDemoMutate.addBatch(data);
+            } else if (currentUser) {
+              await createBatchRecord(company.id, currentUser.uid, data);
+            }
+          }}
+        />
+      )}
+
+      {showAddInvoice && (
+        <AddInvoiceModal
+          subBrands={subBrands}
+          onClose={() => setShowAddInvoice(false)}
+          onSubmit={async (data) => {
+            if (isDemoMode && onDemoMutate) {
+              onDemoMutate.addInvoice(data);
+            } else if (currentUser) {
+              await createGstInvoiceRecord(company.id, currentUser.uid, data);
+            }
+          }}
+        />
+      )}
+
+      <InvoicePreviewModal
+        invoice={previewInvoice}
+        company={company}
+        onClose={() => setPreviewInvoice(null)}
+      />
+    </div>
+  );
+};
