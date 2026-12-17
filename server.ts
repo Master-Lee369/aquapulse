@@ -4,7 +4,22 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import mongoose from 'mongoose';
 import { connectToMongo, getMongoStatus } from './server/db.ts';
+import {
+  AuditLog,
+  Company,
+  GstInvoice,
+  InventoryItem,
+  Notification,
+  Payment,
+  ProductionRecord,
+  Purchase,
+  StockMovement,
+  SubBrand,
+  User,
+} from './server/models/index.ts';
+void [AuditLog, GstInvoice, InventoryItem, Notification, Payment, Purchase, StockMovement, SubBrand];
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,6 +58,146 @@ async function startServer() {
       ok: true,
       database: latest,
     });
+  });
+
+  app.all('/api/dev/test-models', async (_req, res) => {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(404).json({ ok: false, error: 'Not found' });
+    }
+    try {
+      await connectToMongo();
+      if (mongoose.connection.readyState !== 1) {
+        return res.status(503).json({ ok: false, error: 'MongoDB Atlas is not connected.' });
+      }
+
+      const companyId = new mongoose.Types.ObjectId();
+      const userId = new mongoose.Types.ObjectId();
+      const subBrandId = new mongoose.Types.ObjectId();
+
+      await Company.create({
+        _id: companyId,
+        ownerId: userId,
+        name: 'Atlas Model Test Plant',
+        gstin: '27AABCS1429B1Z5',
+        state: 'Maharashtra',
+        city: 'Pune',
+        bisLicense: 'CM/L-7800145210',
+        fssaiLicense: '11523036000412',
+        plantCode: 'TEST-ATLAS-01',
+      });
+
+      await User.create({
+        _id: userId,
+        email: `step2_verify_${Date.now()}@aquapulse.test`,
+        passwordHash: '$2b$10$step2verificationplaceholderhash000000000000000000000',
+        displayName: 'Step 2 Verifier',
+        role: 'admin',
+        companyId,
+        subBrandId,
+      });
+
+      // Test: 1000 units at ₹8 with ₹3000 paid -> totalAmount 8000, balanceAmount 5000
+      const prodDoc = await ProductionRecord.create({
+        companyId,
+        ownerId: userId,
+        subBrandId,
+        subBrandName: 'Sahyadri Pure',
+        batchCode: 'SP-TEST-1000',
+        productType: '1L',
+        quantity: 1000,
+        unit: 'bottles',
+        unitPrice: 8,
+        paidAmount: 3000,
+        productionDate: new Date(),
+        productionTime: '09:30',
+        notes: 'Verification batch',
+        tdsPpm: 65,
+        phLevel: 7.3,
+        status: 'qc_pending',
+      });
+
+      // Test rejecting paidAmount 9000 on update
+      let overpaymentRejectedOnUpdate = false;
+      let overpaymentMessage = '';
+      try {
+        await ProductionRecord.findOneAndUpdate(
+          { _id: prodDoc._id },
+          { $set: { paidAmount: 9000 } },
+          { new: true, runValidators: true }
+        );
+      } catch (err) {
+        overpaymentRejectedOnUpdate = true;
+        overpaymentMessage = err instanceof Error ? err.message : 'Rejected';
+      }
+
+      // Test Purchase & Payment new fields
+      const purchaseDoc = await Purchase.create({
+        companyId,
+        subBrandId,
+        recordedBy: userId,
+        vendorName: 'Sahyadri Packaging',
+        invoiceNumber: 'PUR-001',
+        itemCategory: 'bottles',
+        quantity: 500,
+        unitPrice: 4,
+        gstAmount: 360,
+        totalAmount: 2360,
+        paidAmount: 1000,
+        paymentMode: 'razorpay',
+        purchaseDate: new Date(),
+      });
+
+      const paymentDoc = await Payment.create({
+        companyId,
+        subBrandId,
+        productionRecordId: prodDoc._id,
+        recordedBy: userId,
+        amount: 3000,
+        mode: 'razorpay',
+        referenceNumber: 'pay_test_ref',
+        razorpayOrderId: `order_${Date.now()}`,
+        razorpayPaymentId: `pay_${Date.now()}`,
+        status: 'cleared',
+      });
+
+      const readCompany = await Company.findById(companyId);
+      const readUser = await User.findById(userId);
+      const readProd = await ProductionRecord.findById(prodDoc._id);
+      const userJson = readUser ? (readUser.toJSON() as Record<string, unknown>) : {};
+      const prodJson = readProd ? (readProd.toJSON() as Record<string, unknown>) : {};
+
+      await Payment.deleteOne({ _id: paymentDoc._id });
+      await Purchase.deleteOne({ _id: purchaseDoc._id });
+      await ProductionRecord.deleteOne({ _id: prodDoc._id });
+      await Company.deleteOne({ _id: companyId });
+      await User.deleteOne({ _id: userId });
+      const afterDelete = await ProductionRecord.findById(prodDoc._id);
+
+      return res.status(200).json({
+        ok: true,
+        readCompanyName: readCompany?.name ?? null,
+        passwordHashExcluded: !('passwordHash' in userJson),
+        productionCalculation: {
+          quantity: prodJson.quantity,
+          casesProducedVirtual: prodJson.casesProduced,
+          unitPrice: prodJson.unitPrice,
+          paidAmount: prodJson.paidAmount,
+          totalAmount: prodJson.totalAmount,
+          balanceAmount: prodJson.balanceAmount,
+        },
+        overpaymentRejectedOnUpdate,
+        overpaymentMessage,
+        purchaseBalanceAmount: purchaseDoc.balanceAmount,
+        paymentModeVerified: paymentDoc.mode,
+        deletedVerified: afterDelete === null,
+        registeredModels: Object.keys(mongoose.models).sort(),
+      });
+    } catch (err) {
+      return res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Model test failed.',
+      });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {
