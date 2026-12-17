@@ -116,3 +116,76 @@ export interface PaymentRecord {
   paidAt: string;
   createdAt?: unknown;
 }
+
+export type PurchaseCategory =
+  | 'preforms'
+  | 'caps'
+  | 'labels'
+  | 'shrink_film'
+  | 'bottles'
+  | 'cartons'
+  | 'seals'
+  | 'chemicals'
+  | 'consumables'
+  | 'other';
+
+export type PurchaseStatus = 'ordered' | 'received' | 'paid' | 'cancelled';
+export type PurchasePaymentMode = PaymentMode;
+
+export interface PurchaseRecord {
+  id: string;
+  companyId: string;
+  subBrandId?: string | null;
+  inventoryItemId?: string | null;
+  stockApplied: boolean;
+  recordedBy: string;
+  vendorName: string;
+  vendorGstin?: string;
+  invoiceNumber: string;
+  itemCategory: PurchaseCategory;
+  quantity: number;
+  unitPrice: number;
+  gstAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  balanceAmount: number;
+  paymentMode: PurchasePaymentMode;
+  purchaseDate: string;
+  status: PurchaseStatus;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type InventoryCategory = 'raw_material' | 'packaging' | 'finished_goods' | 'spare_parts';
+export type InventoryUnit = 'cases' | 'units' | 'kg' | 'liters' | 'rolls';
+
+export interface InventoryItemRecord {
+  id: string;
+  companyId: string;
+  subBrandId?: string | null;
+  skuCode: string;
+  name: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  quantityOnHand: number;
+  reorderLevel: number;
+  unitCost: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type StockMovementType = 'in' | 'out' | 'adjustment' | 'dispatch';
+
+export interface StockMovementRecord {
+  id: string;
+  companyId: string;
+  subBrandId?: string | null;
+  inventoryItemId: string;
+  batchId?: string | null;
+  performedBy: string;
+  movementType: StockMovementType;
+  quantity: number;
+  reason: string;
+  createdAt?: string;
+  updatedAt?: string;
+}

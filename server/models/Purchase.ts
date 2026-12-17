@@ -19,6 +19,8 @@ export type PurchasePaymentMode = 'upi' | 'neft' | 'rtgs' | 'cheque' | 'cash' | 
 export interface IPurchase extends Document {
   companyId: Types.ObjectId;
   subBrandId?: Types.ObjectId | null;
+  inventoryItemId?: Types.ObjectId | null;
+  stockApplied: boolean;
   recordedBy: Types.ObjectId;
   vendorName: string;
   vendorGstin?: string;
@@ -54,6 +56,17 @@ const purchaseSchema = new Schema<IPurchase>(
       ref: 'SubBrand',
       default: null,
       index: true,
+    },
+    inventoryItemId: {
+      type: Schema.Types.ObjectId,
+      ref: 'InventoryItem',
+      default: null,
+      index: true,
+    },
+    stockApplied: {
+      type: Boolean,
+      required: true,
+      default: false,
     },
     recordedBy: {
       type: Schema.Types.ObjectId,
@@ -148,7 +161,7 @@ const purchaseSchema = new Schema<IPurchase>(
       type: String,
       enum: ['ordered', 'received', 'paid', 'cancelled'],
       required: true,
-      default: 'received',
+      default: 'ordered',
     },
   },
   {

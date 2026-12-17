@@ -6,14 +6,17 @@ import { LoginPage } from './pages/LoginPage';
 import { RegistrationPage } from './pages/RegistrationPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { fetchCurrentSession, logoutSession } from './services/authApi';
-import { fetchWorkspaceData } from './services/workspaceApi';
+import { fetchAdminOpsData, fetchWorkspaceData } from './services/workspaceApi';
 import type {
   BatchStatus,
   Company,
   GstInvoice,
+  InventoryItemRecord,
   InvoiceStatus,
   PaymentRecord,
   ProductionBatch,
+  PurchaseRecord,
+  StockMovementRecord,
   SubBrand,
   UserProfile,
   UserRole,
@@ -196,6 +199,9 @@ function AppRoutes() {
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
   const [invoices, setInvoices] = useState<GstInvoice[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<InventoryItemRecord[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovementRecord[]>([]);
 
   // Demo preview state when user isn't signed in yet (separate from MongoDB API state)
   const [demoMode, setDemoMode] = useState(false);
@@ -229,6 +235,7 @@ function AppRoutes() {
   }, []);
 
   const uid = currentUser?.uid;
+  const userRole = currentUser?.role;
   const companyId = company?.id;
 
   const refreshWorkspace = useCallback(async () => {
@@ -236,11 +243,20 @@ function AppRoutes() {
     setWorkspaceLoading(true);
     setWorkspaceError(null);
     try {
-      const data = await fetchWorkspaceData();
+      const isAdmin = userRole === 'admin' || userRole === 'plant_admin';
+      const [data, adminData] = await Promise.all([
+        fetchWorkspaceData(),
+        isAdmin
+          ? fetchAdminOpsData()
+          : Promise.resolve({ purchases: [], inventoryItems: [], stockMovements: [] }),
+      ]);
       setSubBrands(data.subBrands);
       setBatches(data.batches);
       setInvoices(data.invoices);
       setPayments(data.payments);
+      setPurchases(adminData.purchases);
+      setInventoryItems(adminData.inventoryItems);
+      setStockMovements(adminData.stockMovements);
     } catch (err) {
       setWorkspaceError(
         err instanceof Error ? err.message : 'Unable to load workspace data from server.'
@@ -248,7 +264,7 @@ function AppRoutes() {
     } finally {
       setWorkspaceLoading(false);
     }
-  }, [uid, companyId]);
+  }, [uid, userRole, companyId]);
 
   useEffect(() => {
     if (!authReady || !uid || !companyId) return;
@@ -272,6 +288,9 @@ function AppRoutes() {
     setBatches([]);
     setInvoices([]);
     setPayments([]);
+    setPurchases([]);
+    setInventoryItems([]);
+    setStockMovements([]);
     setWorkspaceError(null);
     navigate('/');
   };
@@ -344,6 +363,9 @@ function AppRoutes() {
               batches={batches}
               invoices={invoices}
               payments={payments}
+              purchases={purchases}
+              inventoryItems={inventoryItems}
+              stockMovements={stockMovements}
               loadingData={workspaceLoading}
               loadError={workspaceError}
               isDemoMode={false}

@@ -16,37 +16,60 @@ import {
   AddInvoiceModal,
   AddSubBrandModal,
   AssignSubBrandOwnerModal,
+  InventoryItemModal,
+  PurchaseModal,
+  ReceivePurchaseModal,
   RecordPaymentModal,
+  StockMovementModal,
 } from '../components/workspace/WorkspaceModals';
 import {
+  cancelPurchaseApi,
   createGstInvoiceApi,
+  createInventoryItemApi,
   createProductionRecordApi,
+  createPurchaseApi,
   createSubBrandApi,
   createSubBrandOwnerApi,
   deleteInvoiceApi,
   deleteProductionRecordApi,
+  receivePurchaseApi,
   recordPaymentApi,
+  recordStockMovementApi,
   reversePaymentApi,
   seedCompanySampleApi,
   toggleSubBrandStatusApi,
   updateCompanyApi,
+  updateInventoryItemApi,
   updateInvoiceStatusApi,
   updateProductionStatusApi,
+  updatePurchaseApi,
 } from '../services/workspaceApi';
 import type {
   BatchStatus,
   Company,
   GstInvoice,
+  InventoryItemRecord,
   InvoiceStatus,
   PaymentRecord,
   ProductionBatch,
+  PurchaseCategory,
+  PurchaseRecord,
+  PurchaseStatus,
+  StockMovementRecord,
   SubBrand,
   UserProfile,
   UserRole,
 } from '../types/aquapulse';
 import { formatInr, formatNumber, GSTIN_REGEX, PACKAGED_WATER_HSN } from '../utils/gst';
 
-type NavTab = 'overview' | 'production' | 'subbrands' | 'invoices' | 'settings';
+type NavTab =
+  | 'overview'
+  | 'production'
+  | 'subbrands'
+  | 'invoices'
+  | 'purchases'
+  | 'inventory'
+  | 'settings';
 
 interface WorkspacePageProps {
   currentUser: UserProfile | null;
@@ -56,6 +79,9 @@ interface WorkspacePageProps {
   batches: ProductionBatch[];
   invoices: GstInvoice[];
   payments: PaymentRecord[];
+  purchases?: PurchaseRecord[];
+  inventoryItems?: InventoryItemRecord[];
+  stockMovements?: StockMovementRecord[];
   loadingData?: boolean;
   loadError?: string | null;
   isDemoMode: boolean;
@@ -86,6 +112,7 @@ interface WorkspacePageProps {
     updateCompany: (data: Omit<Company, 'id' | 'ownerId'>) => void;
   };
   onCompanyChange?: (company: Company) => void;
+  initialTab?: NavTab;
 }
 
 export const WorkspacePage: React.FC<WorkspacePageProps> = ({
@@ -96,6 +123,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   batches,
   invoices,
   payments,
+  purchases = [],
+  inventoryItems = [],
+  stockMovements = [],
   loadingData = false,
   loadError = null,
   isDemoMode,
@@ -104,8 +134,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   onLogout,
   onDemoMutate,
   onCompanyChange,
+  initialTab = 'overview',
 }) => {
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [activeTab, setActiveTab] = useState<NavTab>(initialTab);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Filters
@@ -113,6 +144,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | BatchStatus>('all');
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'all' | InvoiceStatus>('all');
+  const [purchaseSearch, setPurchaseSearch] = useState('');
+  const [purchaseStatusFilter, setPurchaseStatusFilter] = useState<'all' | PurchaseStatus>('all');
+  const [purchaseCategoryFilter, setPurchaseCategoryFilter] = useState<'all' | PurchaseCategory>('all');
+  const [inventorySearch, setInventorySearch] = useState('');
+  const [lowStockOnly, setLowStockOnly] = useState(false);
 
   // Modals & operation feedback
   const [showAddSubBrand, setShowAddSubBrand] = useState(false);
@@ -121,6 +157,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [paymentBatch, setPaymentBatch] = useState<ProductionBatch | null>(null);
   const [ownerSubBrandId, setOwnerSubBrandId] = useState<string | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<GstInvoice | null>(null);
+  const [showPurchaseModal, setShowPurchaseModal] = useState(false);
+  const [editingPurchase, setEditingPurchase] = useState<PurchaseRecord | null>(null);
+  const [receivingPurchase, setReceivingPurchase] = useState<PurchaseRecord | null>(null);
+  const [showInventoryModal, setShowInventoryModal] = useState(false);
+  const [editingInventoryItem, setEditingInventoryItem] = useState<InventoryItemRecord | null>(null);
+  const [movementItem, setMovementItem] = useState<InventoryItemRecord | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [ownerNotice, setOwnerNotice] = useState<string | null>(null);
@@ -219,6 +261,56 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     });
   }, [scopedInvoices, invoiceStatusFilter, invoiceSearch]);
 
+  const filteredPurchases = useMemo(() => {
+    return purchases.filter((p) => {
+      const matchesStatus = purchaseStatusFilter === 'all' || p.status === purchaseStatusFilter;
+      const matchesCategory =
+        purchaseCategoryFilter === 'all' || p.itemCategory === purchaseCategoryFilter;
+      const q = purchaseSearch.trim().toLowerCase();
+      const matchesQuery =
+        !q ||
+        p.vendorName.toLowerCase().includes(q) ||
+        p.invoiceNumber.toLowerCase().includes(q) ||
+        (p.vendorGstin || '').toLowerCase().includes(q);
+      return matchesStatus && matchesCategory && matchesQuery;
+    });
+  }, [purchases, purchaseStatusFilter, purchaseCategoryFilter, purchaseSearch]);
+
+  const lowStockCount = useMemo(
+    () => inventoryItems.filter((item) => item.quantityOnHand <= item.reorderLevel).length,
+    [inventoryItems]
+  );
+
+  const filteredInventory = useMemo(() => {
+    return inventoryItems.filter((item) => {
+      const isLow = item.quantityOnHand <= item.reorderLevel;
+      if (lowStockOnly && !isLow) return false;
+      const q = inventorySearch.trim().toLowerCase();
+      return (
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.skuCode.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q)
+      );
+    });
+  }, [inventoryItems, lowStockOnly, inventorySearch]);
+
+  const inventoryMap = useMemo(() => {
+    const map = new Map<string, InventoryItemRecord>();
+    for (const item of inventoryItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [inventoryItems]);
+
+  const subBrandNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sb of subBrands) {
+      map.set(sb.id, sb.brandName);
+    }
+    return map;
+  }, [subBrands]);
+
   const runMutation = async (fn: () => Promise<void>) => {
     setActionError(null);
     try {
@@ -252,7 +344,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     } else if (isAccountAdmin) {
       setPreviewAsSubBrand(nextRole === 'sub_brand_owner');
     }
-    if (nextRole === 'sub_brand_owner' && activeTab === 'settings') {
+    if (
+      nextRole === 'sub_brand_owner' &&
+      (activeTab === 'settings' || activeTab === 'purchases' || activeTab === 'inventory')
+    ) {
       setActiveTab('overview');
     }
   };
@@ -332,6 +427,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     { id: 'production', label: 'Production & QC', icon: 'precision_manufacturing' },
     { id: 'subbrands', label: 'Sub-Brands', icon: 'water_bottle' },
     { id: 'invoices', label: 'GST Invoices', icon: 'receipt_long' },
+    ...(canEdit
+      ? [
+          { id: 'purchases' as NavTab, label: 'Purchases', icon: 'shopping_cart' },
+          { id: 'inventory' as NavTab, label: 'Inventory', icon: 'inventory_2' },
+        ]
+      : []),
     ...(!isSubBrandView ? [{ id: 'settings' as NavTab, label: 'Plant Settings', icon: 'tune' }] : []),
   ];
 
@@ -541,6 +642,30 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
                 + New GST Invoice
+              </button>
+            )}
+            {canEdit && !isDemoMode && activeTab === 'purchases' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingPurchase(null);
+                  setShowPurchaseModal(true);
+                }}
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
+              >
+                + New Purchase
+              </button>
+            )}
+            {canEdit && !isDemoMode && activeTab === 'inventory' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingInventoryItem(null);
+                  setShowInventoryModal(true);
+                }}
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
+              >
+                + Add Inventory Item
               </button>
             )}
           </div>
@@ -1283,6 +1408,400 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             </div>
           )}
 
+          {/* PURCHASES TAB (ADMIN ONLY) */}
+          {activeTab === 'purchases' && canEdit && (
+            <div className="space-y-6">
+              {isDemoMode ? (
+                <div className="rounded-panel bg-surface border border-border-subtle p-8 text-center text-sm text-muted">
+                  Sign in as a Plant Admin to record supplier purchases and receive inventory in MongoDB Atlas.
+                </div>
+              ) : (
+                <div className="rounded-panel bg-surface border border-border-subtle overflow-hidden">
+                  <div className="p-4 border-b border-border-subtle flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <input
+                        type="search"
+                        value={purchaseSearch}
+                        onChange={(e) => setPurchaseSearch(e.target.value)}
+                        placeholder="Search supplier, bill #, or GSTIN..."
+                        className="w-full sm:w-64 rounded-md border border-border-strong px-3.5 py-2 text-sm focus:border-deep-teal focus:outline-none"
+                      />
+                      <select
+                        value={purchaseCategoryFilter}
+                        onChange={(e) =>
+                          setPurchaseCategoryFilter(e.target.value as 'all' | PurchaseCategory)
+                        }
+                        aria-label="Filter purchases by category"
+                        className="rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+                      >
+                        <option value="all">All Categories</option>
+                        <option value="preforms">Preforms</option>
+                        <option value="caps">Caps</option>
+                        <option value="labels">Labels</option>
+                        <option value="shrink_film">Shrink Film</option>
+                        <option value="bottles">Bottles</option>
+                        <option value="cartons">Cartons</option>
+                        <option value="seals">Seals</option>
+                        <option value="chemicals">Chemicals</option>
+                        <option value="consumables">Consumables</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1 p-1 bg-mist rounded-lg overflow-x-auto">
+                      {(['all', 'ordered', 'received', 'paid', 'cancelled'] as const).map((status) => (
+                        <button
+                          key={status}
+                          type="button"
+                          onClick={() => setPurchaseStatusFilter(status)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium capitalize whitespace-nowrap cursor-pointer ${
+                            purchaseStatusFilter === status
+                              ? 'bg-surface text-deep-teal shadow-sm font-semibold'
+                              : 'text-muted hover:text-deep-teal'
+                          }`}
+                        >
+                          {status}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {filteredPurchases.length > 0 ? (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                            <th className="py-3 px-4 font-medium">Date / Bill #</th>
+                            <th className="py-3 px-4 font-medium">Supplier</th>
+                            <th className="py-3 px-4 font-medium">Category</th>
+                            <th className="py-3 px-4 font-medium text-right">Qty / Rate</th>
+                            <th className="py-3 px-4 font-medium text-right">GST</th>
+                            <th className="py-3 px-4 font-medium text-right">Total</th>
+                            <th className="py-3 px-4 font-medium text-right">Paid</th>
+                            <th className="py-3 px-4 font-medium text-right">Balance</th>
+                            <th className="py-3 px-4 font-medium">Mode</th>
+                            <th className="py-3 px-4 font-medium">Status</th>
+                            <th className="py-3 px-4 font-medium text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border-subtle text-sm">
+                          {filteredPurchases.map((p) => {
+                            const linkedItem = p.inventoryItemId
+                              ? inventoryMap.get(p.inventoryItemId)
+                              : undefined;
+                            return (
+                              <tr key={p.id} className="hover:bg-mist/30 transition-colors">
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  <p className="font-mono text-xs font-semibold text-deep-teal">
+                                    {p.invoiceNumber}
+                                  </p>
+                                  <p className="text-xs text-muted">
+                                    {p.purchaseDate
+                                      ? new Date(p.purchaseDate).toLocaleDateString('en-IN')
+                                      : '-'}
+                                  </p>
+                                </td>
+                                <td className="py-3 px-4">
+                                  <p className="font-medium text-on-surface">{p.vendorName}</p>
+                                  <p className="font-mono text-xs text-muted">
+                                    {p.vendorGstin || (p.subBrandId ? subBrandNameMap.get(p.subBrandId) : 'Company-wide')}
+                                  </p>
+                                </td>
+                                <td className="py-3 px-4 capitalize text-xs text-muted whitespace-nowrap">
+                                  {p.itemCategory.replace('_', ' ')}
+                                </td>
+                                <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                                  <p>{formatNumber(p.quantity)}</p>
+                                  <p className="text-xs text-muted">@ {formatInr(p.unitPrice)}</p>
+                                </td>
+                                <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                                  {formatInr(p.gstAmount)}
+                                </td>
+                                <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap font-semibold text-deep-teal">
+                                  {formatInr(p.totalAmount)}
+                                </td>
+                                <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap text-success">
+                                  {formatInr(p.paidAmount)}
+                                </td>
+                                <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap font-semibold">
+                                  {formatInr(p.balanceAmount)}
+                                </td>
+                                <td className="py-3 px-4 uppercase text-xs text-muted whitespace-nowrap">
+                                  {p.paymentMode}
+                                </td>
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  <span
+                                    className={`inline-flex items-center gap-1 text-xs font-semibold capitalize ${
+                                      p.status === 'paid' || p.status === 'received'
+                                        ? 'text-success'
+                                        : p.status === 'cancelled'
+                                        ? 'text-error'
+                                        : 'text-deep-teal'
+                                    }`}
+                                  >
+                                    {p.status}
+                                  </span>
+                                  {p.stockApplied && (
+                                    <p className="text-[11px] text-muted">
+                                      Stock +{p.quantity}
+                                      {linkedItem ? ` (${linkedItem.skuCode})` : ''}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4 text-right whitespace-nowrap space-x-2.5">
+                                  {!p.stockApplied && p.status !== 'cancelled' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setReceivingPurchase(p)}
+                                      className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                                    >
+                                      Receive
+                                    </button>
+                                  )}
+                                  {p.status !== 'cancelled' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingPurchase(p);
+                                        setShowPurchaseModal(true);
+                                      }}
+                                      className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                                    >
+                                      Edit
+                                    </button>
+                                  )}
+                                  {p.status !== 'cancelled' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void runMutation(() =>
+                                          cancelPurchaseApi(p.id).then(() => undefined)
+                                        )
+                                      }
+                                      className="text-xs font-medium text-error hover:underline cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="p-12 text-center space-y-3">
+                      <p className="text-sm text-muted">No supplier purchases match your filter.</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPurchase(null);
+                          setShowPurchaseModal(true);
+                        }}
+                        className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
+                      >
+                        + Add First Purchase
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* INVENTORY TAB (ADMIN ONLY) */}
+          {activeTab === 'inventory' && canEdit && (
+            <div className="space-y-6">
+              {isDemoMode ? (
+                <div className="rounded-panel bg-surface border border-border-subtle p-8 text-center text-sm text-muted">
+                  Sign in as a Plant Admin to manage raw materials, stock movements, and reorder alerts in MongoDB Atlas.
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-panel bg-surface border border-border-subtle overflow-hidden">
+                    <div className="p-4 border-b border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <input
+                        type="search"
+                        value={inventorySearch}
+                        onChange={(e) => setInventorySearch(e.target.value)}
+                        placeholder="Search SKU code, item name, or category..."
+                        className="w-full sm:w-72 rounded-md border border-border-strong px-3.5 py-2 text-sm focus:border-deep-teal focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setLowStockOnly((prev) => !prev)}
+                        className={`rounded-full px-4 py-1.5 text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                          lowStockOnly
+                            ? 'bg-error/10 text-error border-error/40'
+                            : 'bg-mist text-deep-teal border-border-subtle hover:bg-surface'
+                        }`}
+                      >
+                        Low Stock Only ({lowStockCount})
+                      </button>
+                    </div>
+
+                    {filteredInventory.length > 0 ? (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                              <th className="py-3 px-4 font-medium">SKU</th>
+                              <th className="py-3 px-4 font-medium">Item Name</th>
+                              <th className="py-3 px-4 font-medium">Category</th>
+                              <th className="py-3 px-4 font-medium text-right">Stock On Hand</th>
+                              <th className="py-3 px-4 font-medium text-right">Reorder Level</th>
+                              <th className="py-3 px-4 font-medium">Status</th>
+                              <th className="py-3 px-4 font-medium text-right">Unit Cost</th>
+                              <th className="py-3 px-4 font-medium text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border-subtle text-sm">
+                            {filteredInventory.map((item) => {
+                              const isLowStock = item.quantityOnHand <= item.reorderLevel;
+                              return (
+                                <tr key={item.id} className="hover:bg-mist/30 transition-colors">
+                                  <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
+                                    {item.skuCode}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <p className="font-medium text-on-surface">{item.name}</p>
+                                    <p className="text-xs text-muted">
+                                      {item.subBrandId
+                                        ? subBrandNameMap.get(item.subBrandId) || 'Sub-brand scoped'
+                                        : 'Company-wide'}
+                                    </p>
+                                  </td>
+                                  <td className="py-3 px-4 capitalize text-xs text-muted whitespace-nowrap">
+                                    {item.category.replace('_', ' ')}
+                                  </td>
+                                  <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap font-semibold text-deep-teal">
+                                    {formatNumber(item.quantityOnHand)} {item.unit}
+                                  </td>
+                                  <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap text-muted">
+                                    {formatNumber(item.reorderLevel)} {item.unit}
+                                  </td>
+                                  <td className="py-3 px-4 whitespace-nowrap">
+                                    {isLowStock ? (
+                                      <span className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold bg-error/10 text-error border border-error/30">
+                                        Low Stock
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold bg-success/10 text-success border border-success/30">
+                                        In Stock
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                                    {formatInr(item.unitCost)}
+                                  </td>
+                                  <td className="py-3 px-4 text-right whitespace-nowrap space-x-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => setMovementItem(item)}
+                                      className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                                    >
+                                      Stock In / Usage
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingInventoryItem(item);
+                                        setShowInventoryModal(true);
+                                      }}
+                                      className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                                    >
+                                      Edit
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="p-12 text-center space-y-3">
+                        <p className="text-sm text-muted">No inventory items match your filter.</p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingInventoryItem(null);
+                            setShowInventoryModal(true);
+                          }}
+                          className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
+                        >
+                          + Add First Inventory Item
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Stock Movement History */}
+                  <div className="rounded-panel bg-surface border border-border-subtle overflow-hidden">
+                    <div className="px-4 py-3 border-b border-border-subtle bg-mist/40 flex items-center justify-between">
+                      <h2 className="font-headline text-sm font-semibold text-deep-teal">
+                        Stock Movement History
+                      </h2>
+                      <span className="text-xs text-muted">{stockMovements.length} entries</span>
+                    </div>
+                    {stockMovements.length > 0 ? (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-border-subtle text-xs text-muted">
+                              <th className="py-2.5 px-4 font-medium">Item</th>
+                              <th className="py-2.5 px-4 font-medium">Type</th>
+                              <th className="py-2.5 px-4 font-medium text-right">Qty</th>
+                              <th className="py-2.5 px-4 font-medium">Reason</th>
+                              <th className="py-2.5 px-4 font-medium text-right">Recorded</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border-subtle text-xs">
+                            {stockMovements.map((m) => {
+                              const inv = inventoryMap.get(m.inventoryItemId);
+                              const isOut = m.movementType === 'out' || m.movementType === 'dispatch';
+                              return (
+                                <tr key={m.id}>
+                                  <td className="py-2.5 px-4 font-medium text-deep-teal whitespace-nowrap">
+                                    {inv ? `${inv.name} (${inv.skuCode})` : m.inventoryItemId}
+                                  </td>
+                                  <td className="py-2.5 px-4 capitalize font-semibold whitespace-nowrap">
+                                    <span className={isOut ? 'text-warning' : 'text-success'}>
+                                      {m.movementType}
+                                    </span>
+                                  </td>
+                                  <td
+                                    className={`py-2.5 px-4 font-mono tabular-nums text-right whitespace-nowrap font-semibold ${
+                                      isOut ? 'text-error' : 'text-success'
+                                    }`}
+                                  >
+                                    {isOut ? '-' : '+'}
+                                    {formatNumber(m.quantity)}
+                                    {inv ? ` ${inv.unit}` : ''}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-on-surface">{m.reason}</td>
+                                  <td className="py-2.5 px-4 text-right text-muted whitespace-nowrap">
+                                    {m.createdAt
+                                      ? new Date(m.createdAt).toLocaleString('en-IN')
+                                      : '-'}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <p className="p-8 text-center text-xs text-muted">
+                        No stock movements logged yet. Receive a purchase or record stock in/usage above.
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {/* SETTINGS TAB */}
           {activeTab === 'settings' && !isSubBrandView && (
             <form
@@ -1477,6 +1996,90 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         company={company}
         onClose={() => setPreviewInvoice(null)}
       />
+
+      {showPurchaseModal && (
+        <PurchaseModal
+          initialPurchase={editingPurchase}
+          subBrands={subBrands}
+          inventoryItems={inventoryItems}
+          onClose={() => {
+            setShowPurchaseModal(false);
+            setEditingPurchase(null);
+          }}
+          onSubmit={async (data) => {
+            if (editingPurchase) {
+              await updatePurchaseApi(editingPurchase.id, {
+                vendorName: data.vendorName,
+                vendorGstin: data.vendorGstin,
+                invoiceNumber: data.invoiceNumber,
+                itemCategory: data.itemCategory,
+                quantity: data.quantity,
+                unitPrice: data.unitPrice,
+                gstAmount: data.gstAmount,
+                paidAmount: data.paidAmount,
+                paymentMode: data.paymentMode,
+                purchaseDate: data.purchaseDate,
+                subBrandId: data.subBrandId,
+                status:
+                  data.status === 'ordered' || data.status === 'paid' ? data.status : undefined,
+              });
+            } else {
+              await createPurchaseApi(data);
+            }
+            await onRefreshWorkspace?.();
+          }}
+        />
+      )}
+
+      {receivingPurchase && (
+        <ReceivePurchaseModal
+          purchase={receivingPurchase}
+          inventoryItems={inventoryItems}
+          onClose={() => setReceivingPurchase(null)}
+          onSubmit={async (inventoryItemId) => {
+            await receivePurchaseApi(receivingPurchase.id, inventoryItemId);
+            await onRefreshWorkspace?.();
+          }}
+        />
+      )}
+
+      {showInventoryModal && (
+        <InventoryItemModal
+          initialItem={editingInventoryItem}
+          subBrands={subBrands}
+          onClose={() => {
+            setShowInventoryModal(false);
+            setEditingInventoryItem(null);
+          }}
+          onSubmit={async (data) => {
+            if (editingInventoryItem) {
+              await updateInventoryItemApi(editingInventoryItem.id, {
+                skuCode: data.skuCode,
+                name: data.name,
+                category: data.category,
+                unit: data.unit,
+                reorderLevel: data.reorderLevel,
+                unitCost: data.unitCost,
+                subBrandId: data.subBrandId,
+              });
+            } else {
+              await createInventoryItemApi(data);
+            }
+            await onRefreshWorkspace?.();
+          }}
+        />
+      )}
+
+      {movementItem && (
+        <StockMovementModal
+          item={movementItem}
+          onClose={() => setMovementItem(null)}
+          onSubmit={async (data) => {
+            await recordStockMovementApi(movementItem.id, data);
+            await onRefreshWorkspace?.();
+          }}
+        />
+      )}
     </div>
   );
 };

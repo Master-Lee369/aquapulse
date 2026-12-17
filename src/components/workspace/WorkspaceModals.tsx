@@ -1,10 +1,18 @@
 import React, { useState } from 'react';
 import type {
+  InventoryCategory,
+  InventoryItemRecord,
+  InventoryUnit,
   InvoiceStatus,
   PaymentMode,
   ProductType,
   ProductionBatch,
   ProductionUnit,
+  PurchaseCategory,
+  PurchasePaymentMode,
+  PurchaseRecord,
+  PurchaseStatus,
+  StockMovementType,
   SubBrand,
   SupplyType,
 } from '../../types/aquapulse';
@@ -908,3 +916,746 @@ export const AssignSubBrandOwnerModal: React.FC<AssignSubBrandOwnerModalProps> =
     </ModalBackdrop>
   );
 };
+
+interface PurchaseModalProps {
+  initialPurchase?: PurchaseRecord | null;
+  subBrands: SubBrand[];
+  inventoryItems: InventoryItemRecord[];
+  onClose: () => void;
+  onSubmit: (data: {
+    vendorName: string;
+    vendorGstin?: string;
+    invoiceNumber: string;
+    itemCategory: PurchaseCategory;
+    quantity: number;
+    unitPrice: number;
+    gstAmount: number;
+    paidAmount: number;
+    paymentMode: PurchasePaymentMode;
+    purchaseDate: string;
+    subBrandId?: string;
+    status?: PurchaseStatus;
+    inventoryItemId?: string;
+  }) => Promise<void>;
+}
+
+export const PurchaseModal: React.FC<PurchaseModalProps> = ({
+  initialPurchase,
+  subBrands,
+  inventoryItems,
+  onClose,
+  onSubmit,
+}) => {
+  const isEditing = Boolean(initialPurchase);
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  const [vendorName, setVendorName] = useState(initialPurchase?.vendorName || '');
+  const [vendorGstin, setVendorGstin] = useState(initialPurchase?.vendorGstin || '');
+  const [invoiceNumber, setInvoiceNumber] = useState(
+    initialPurchase?.invoiceNumber || `PUR-${String(Date.now()).slice(-5)}`
+  );
+  const [itemCategory, setItemCategory] = useState<PurchaseCategory>(
+    initialPurchase?.itemCategory || 'caps'
+  );
+  const [subBrandId, setSubBrandId] = useState(initialPurchase?.subBrandId || '');
+  const [quantity, setQuantity] = useState(String(initialPurchase?.quantity ?? 500));
+  const [unitPrice, setUnitPrice] = useState(String(initialPurchase?.unitPrice ?? 2));
+  const [gstAmount, setGstAmount] = useState(String(initialPurchase?.gstAmount ?? 0));
+  const [paidAmount, setPaidAmount] = useState(String(initialPurchase?.paidAmount ?? 0));
+  const [paymentMode, setPaymentMode] = useState<PurchasePaymentMode>(
+    initialPurchase?.paymentMode || 'upi'
+  );
+  const [purchaseDate, setPurchaseDate] = useState(
+    initialPurchase?.purchaseDate
+      ? String(initialPurchase.purchaseDate).slice(0, 10)
+      : todayIso
+  );
+  const [status, setStatus] = useState<PurchaseStatus>(initialPurchase?.status || 'ordered');
+  const [inventoryItemId, setInventoryItemId] = useState(
+    initialPurchase?.inventoryItemId || ''
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const computedTotal = Math.round(
+    (Number(quantity || 0) * Number(unitPrice || 0) + Number(gstAmount || 0)) * 100
+  ) / 100;
+  const computedBalance = Math.round((computedTotal - Number(paidAmount || 0)) * 100) / 100;
+
+  const handleForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const cleanGstin = vendorGstin.trim().toUpperCase();
+    if (cleanGstin && !GSTIN_REGEX.test(cleanGstin)) {
+      setError('Enter a valid 15-character GSTIN or leave it blank.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSubmit({
+        vendorName: vendorName.trim(),
+        vendorGstin: cleanGstin || undefined,
+        invoiceNumber: invoiceNumber.trim(),
+        itemCategory,
+        quantity: Number(quantity),
+        unitPrice: Number(unitPrice),
+        gstAmount: Number(gstAmount || 0),
+        paidAmount: Number(paidAmount || 0),
+        paymentMode,
+        purchaseDate,
+        subBrandId: subBrandId || undefined,
+        ...(isEditing
+          ? status === 'ordered' || status === 'paid'
+            ? { status }
+            : {}
+          : {
+              status,
+              inventoryItemId: status === 'received' && inventoryItemId ? inventoryItemId : undefined,
+            }),
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save purchase.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop
+      title={isEditing ? `Edit Purchase · ${initialPurchase?.invoiceNumber}` : 'Add Supplier Purchase'}
+      onClose={onClose}
+    >
+      <form onSubmit={handleForm} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Supplier / Vendor Name</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={vendorName}
+              onChange={(e) => setVendorName(e.target.value)}
+              placeholder="e.g., Sahyadri Polymers Pvt Ltd"
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Bill / Invoice #</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={invoiceNumber}
+              onChange={(e) => setInvoiceNumber(e.target.value.toUpperCase())}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm uppercase focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Vendor GSTIN (Optional)</label>
+            <input
+              type="text"
+              maxLength={15}
+              value={vendorGstin}
+              onChange={(e) => setVendorGstin(e.target.value.toUpperCase())}
+              placeholder="27AABCS1429B1Z5"
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm uppercase focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Category</label>
+            <select
+              value={itemCategory}
+              onChange={(e) => setItemCategory(e.target.value as PurchaseCategory)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="preforms">Preforms</option>
+              <option value="caps">Caps</option>
+              <option value="labels">Labels</option>
+              <option value="shrink_film">Shrink Film</option>
+              <option value="bottles">Bottles</option>
+              <option value="cartons">Cartons</option>
+              <option value="seals">Seals</option>
+              <option value="chemicals">Chemicals</option>
+              <option value="consumables">Consumables</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Sub-Brand Scope (Optional)</label>
+            <select
+              value={subBrandId}
+              onChange={(e) => setSubBrandId(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="">Company-wide Stock</option>
+              {subBrands.map((sb) => (
+                <option key={sb.id} value={sb.id}>
+                  {sb.brandName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Quantity</label>
+            <input
+              type="number"
+              required
+              min={1}
+              step="1"
+              disabled={Boolean(initialPurchase?.stockApplied)}
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none disabled:bg-mist disabled:text-muted"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Unit Cost (INR)</label>
+            <input
+              type="number"
+              required
+              min={0}
+              step="0.01"
+              value={unitPrice}
+              onChange={(e) => setUnitPrice(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">GST Amount (INR)</label>
+            <input
+              type="number"
+              required
+              min={0}
+              step="0.01"
+              value={gstAmount}
+              onChange={(e) => setGstAmount(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Paid Amount (INR)</label>
+            <input
+              type="number"
+              required
+              min={0}
+              step="0.01"
+              value={paidAmount}
+              onChange={(e) => setPaidAmount(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Purchase Date</label>
+            <input
+              type="date"
+              required
+              value={purchaseDate}
+              onChange={(e) => setPurchaseDate(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Payment Mode</label>
+            <select
+              value={paymentMode}
+              onChange={(e) => setPaymentMode(e.target.value as PurchasePaymentMode)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="upi">UPI</option>
+              <option value="neft">NEFT</option>
+              <option value="rtgs">RTGS</option>
+              <option value="razorpay">Razorpay</option>
+              <option value="card">Card</option>
+              <option value="cheque">Cheque</option>
+              <option value="cash">Cash</option>
+            </select>
+          </div>
+          {!isEditing && (
+            <div>
+              <label className="block text-xs font-semibold text-deep-teal mb-1">Initial Status</label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as PurchaseStatus)}
+                className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+              >
+                <option value="ordered">Ordered (Receive Later)</option>
+                <option value="received">Received Now</option>
+                <option value="paid">Paid</option>
+              </select>
+            </div>
+          )}
+          {!isEditing && status === 'received' && (
+            <div>
+              <label className="block text-xs font-semibold text-deep-teal mb-1">
+                Link Inventory Item (Add Stock)
+              </label>
+              <select
+                value={inventoryItemId}
+                onChange={(e) => setInventoryItemId(e.target.value)}
+                className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+              >
+                <option value="">Do not add to inventory</option>
+                {inventoryItems.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.skuCode} · {item.quantityOnHand} {item.unit})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-card bg-mist p-3.5 space-y-1 text-xs">
+          <div className="flex justify-between text-muted">
+            <span>Estimated Server Total</span>
+            <span className="font-mono tabular-nums font-semibold text-deep-teal">
+              {formatInr(Number.isFinite(computedTotal) ? computedTotal : 0)}
+            </span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Remaining Balance</span>
+            <span className="font-mono tabular-nums font-semibold text-on-surface">
+              {formatInr(Number.isFinite(computedBalance) ? computedBalance : 0)}
+            </span>
+          </div>
+        </div>
+
+        {error && <p className="text-xs text-error">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save Purchase'}
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>
+  );
+};
+
+interface ReceivePurchaseModalProps {
+  purchase: PurchaseRecord;
+  inventoryItems: InventoryItemRecord[];
+  onClose: () => void;
+  onSubmit: (inventoryItemId?: string) => Promise<void>;
+}
+
+export const ReceivePurchaseModal: React.FC<ReceivePurchaseModalProps> = ({
+  purchase,
+  inventoryItems,
+  onClose,
+  onSubmit,
+}) => {
+  const [inventoryItemId, setInventoryItemId] = useState(
+    purchase.inventoryItemId || inventoryItems[0]?.id || ''
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      await onSubmit(inventoryItemId || undefined);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to mark purchase received.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop title={`Receive Purchase · ${purchase.invoiceNumber}`} onClose={onClose}>
+      <form onSubmit={handleForm} className="space-y-4">
+        <div className="rounded-card bg-mist p-3.5 space-y-1 text-xs">
+          <div className="flex justify-between text-muted">
+            <span>Supplier</span>
+            <span className="font-semibold text-deep-teal">{purchase.vendorName}</span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Purchase Quantity</span>
+            <span className="font-mono tabular-nums font-semibold text-deep-teal">
+              +{purchase.quantity} units
+            </span>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-deep-teal mb-1">
+            Link to Inventory Item (increases stock once)
+          </label>
+          <select
+            value={inventoryItemId}
+            onChange={(e) => setInventoryItemId(e.target.value)}
+            className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+          >
+            <option value="">Mark received without stock link</option>
+            {inventoryItems.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} ({item.skuCode} · On hand: {item.quantityOnHand} {item.unit})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {error && <p className="text-xs text-error">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? 'Receiving...' : 'Confirm Received'}
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>
+  );
+};
+
+interface InventoryItemModalProps {
+  initialItem?: InventoryItemRecord | null;
+  subBrands: SubBrand[];
+  onClose: () => void;
+  onSubmit: (data: {
+    skuCode: string;
+    name: string;
+    category: InventoryCategory;
+    unit: InventoryUnit;
+    quantityOnHand: number;
+    reorderLevel: number;
+    unitCost: number;
+    subBrandId?: string;
+  }) => Promise<void>;
+}
+
+export const InventoryItemModal: React.FC<InventoryItemModalProps> = ({
+  initialItem,
+  subBrands,
+  onClose,
+  onSubmit,
+}) => {
+  const isEditing = Boolean(initialItem);
+  const [skuCode, setSkuCode] = useState(
+    initialItem?.skuCode || `SKU-${String(Date.now()).slice(-4)}`
+  );
+  const [name, setName] = useState(initialItem?.name || '');
+  const [category, setCategory] = useState<InventoryCategory>(
+    initialItem?.category || 'packaging'
+  );
+  const [unit, setUnit] = useState<InventoryUnit>(initialItem?.unit || 'units');
+  const [quantityOnHand, setQuantityOnHand] = useState(
+    String(initialItem?.quantityOnHand ?? 100)
+  );
+  const [reorderLevel, setReorderLevel] = useState(String(initialItem?.reorderLevel ?? 200));
+  const [unitCost, setUnitCost] = useState(String(initialItem?.unitCost ?? 0));
+  const [subBrandId, setSubBrandId] = useState(initialItem?.subBrandId || '');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      await onSubmit({
+        skuCode: skuCode.trim().toUpperCase(),
+        name: name.trim(),
+        category,
+        unit,
+        quantityOnHand: Number(quantityOnHand),
+        reorderLevel: Number(reorderLevel),
+        unitCost: Number(unitCost),
+        subBrandId: subBrandId || undefined,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save inventory item.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop
+      title={isEditing ? `Edit Inventory Item · ${initialItem?.skuCode}` : 'Add Inventory Item'}
+      onClose={onClose}
+    >
+      <form onSubmit={handleForm} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Item Name</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g., 500ml Caps"
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">SKU Code</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={skuCode}
+              onChange={(e) => setSkuCode(e.target.value.toUpperCase())}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm uppercase focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Category</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as InventoryCategory)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="packaging">Packaging</option>
+              <option value="raw_material">Raw Material</option>
+              <option value="finished_goods">Finished Goods</option>
+              <option value="spare_parts">Spare Parts</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Unit</label>
+            <select
+              value={unit}
+              onChange={(e) => setUnit(e.target.value as InventoryUnit)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="units">Units</option>
+              <option value="cases">Cases</option>
+              <option value="kg">Kilograms (kg)</option>
+              <option value="liters">Liters</option>
+              <option value="rolls">Rolls</option>
+            </select>
+          </div>
+          {!isEditing && (
+            <div>
+              <label className="block text-xs font-semibold text-deep-teal mb-1">Opening Stock</label>
+              <input
+                type="number"
+                required
+                min={0}
+                step="1"
+                value={quantityOnHand}
+                onChange={(e) => setQuantityOnHand(e.target.value)}
+                className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+              />
+            </div>
+          )}
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Reorder / Min Level</label>
+            <input
+              type="number"
+              required
+              min={0}
+              step="1"
+              value={reorderLevel}
+              onChange={(e) => setReorderLevel(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Unit Cost (INR)</label>
+            <input
+              type="number"
+              required
+              min={0}
+              step="0.01"
+              value={unitCost}
+              onChange={(e) => setUnitCost(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div className={isEditing ? 'sm:col-span-2' : ''}>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Sub-Brand Scope (Optional)</label>
+            <select
+              value={subBrandId}
+              onChange={(e) => setSubBrandId(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="">Company-wide Stock</option>
+              {subBrands.map((sb) => (
+                <option key={sb.id} value={sb.id}>
+                  {sb.brandName}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {error && <p className="text-xs text-error">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? 'Saving...' : isEditing ? 'Update Item' : 'Add Item'}
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>
+  );
+};
+
+interface StockMovementModalProps {
+  item: InventoryItemRecord;
+  onClose: () => void;
+  onSubmit: (data: {
+    movementType: StockMovementType;
+    quantity: number;
+    reason: string;
+  }) => Promise<void>;
+}
+
+export const StockMovementModal: React.FC<StockMovementModalProps> = ({
+  item,
+  onClose,
+  onSubmit,
+}) => {
+  const [movementType, setMovementType] = useState<StockMovementType>('out');
+  const [quantity, setQuantity] = useState('50');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      await onSubmit({
+        movementType,
+        quantity: Number(quantity),
+        reason: reason.trim(),
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to record stock movement.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop title={`Stock Movement · ${item.name}`} onClose={onClose}>
+      <form onSubmit={handleForm} className="space-y-4">
+        <div className="rounded-card bg-mist p-3.5 space-y-1 text-xs">
+          <div className="flex justify-between text-muted">
+            <span>SKU</span>
+            <span className="font-mono font-semibold text-deep-teal">{item.skuCode}</span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Current Stock On Hand</span>
+            <span className="font-mono tabular-nums font-semibold text-deep-teal">
+              {item.quantityOnHand} {item.unit}
+            </span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Minimum / Reorder Level</span>
+            <span className="font-mono tabular-nums text-on-surface">
+              {item.reorderLevel} {item.unit}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Movement Type</label>
+            <select
+              value={movementType}
+              onChange={(e) => setMovementType(e.target.value as StockMovementType)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="in">Stock In (+)</option>
+              <option value="out">Usage / Consumption (-)</option>
+              <option value="adjustment">Adjustment (+)</option>
+              <option value="dispatch">Dispatch (-)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">
+              Quantity ({item.unit})
+            </label>
+            <input
+              type="number"
+              required
+              min={1}
+              step="1"
+              value={quantity}
+              onChange={(e) => setQuantity(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Reason / Shift Reference</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={240}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="e.g., Line 1 bottling run usage"
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {error && <p className="text-xs text-error">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? 'Recording...' : 'Record Movement'}
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>
+  );
+};
+

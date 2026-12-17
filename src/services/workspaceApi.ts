@@ -2,12 +2,21 @@ import type {
   BatchStatus,
   Company,
   GstInvoice,
+  InventoryCategory,
+  InventoryItemRecord,
+  InventoryUnit,
   InvoiceStatus,
   PaymentMode,
   PaymentRecord,
   ProductType,
   ProductionBatch,
   ProductionUnit,
+  PurchaseCategory,
+  PurchasePaymentMode,
+  PurchaseRecord,
+  PurchaseStatus,
+  StockMovementRecord,
+  StockMovementType,
   SubBrand,
   SupplyType,
   UserProfile,
@@ -266,3 +275,175 @@ export async function seedCompanySampleApi(): Promise<void> {
   });
   await parseJsonOrThrow<{ ok: boolean; error?: string }>(res);
 }
+
+export async function fetchAdminOpsData(): Promise<{
+  purchases: PurchaseRecord[];
+  inventoryItems: InventoryItemRecord[];
+  stockMovements: StockMovementRecord[];
+}> {
+  const [purRes, invItemsRes, movRes] = await Promise.all([
+    fetch('/api/purchases', { credentials: 'include' }),
+    fetch('/api/inventory', { credentials: 'include' }),
+    fetch('/api/inventory/movements', { credentials: 'include' }),
+  ]);
+
+  const [purData, invItemsData, movData] = await Promise.all([
+    parseJsonOrThrow<ApiListResponse<PurchaseRecord>>(purRes),
+    parseJsonOrThrow<ApiListResponse<InventoryItemRecord>>(invItemsRes),
+    parseJsonOrThrow<ApiListResponse<StockMovementRecord>>(movRes),
+  ]);
+
+  return {
+    purchases: purData.items,
+    inventoryItems: invItemsData.items,
+    stockMovements: movData.items,
+  };
+}
+
+export async function createPurchaseApi(data: {
+  vendorName: string;
+  vendorGstin?: string;
+  invoiceNumber: string;
+  itemCategory: PurchaseCategory;
+  quantity: number;
+  unitPrice: number;
+  gstAmount: number;
+  paidAmount: number;
+  paymentMode: PurchasePaymentMode;
+  purchaseDate: string;
+  subBrandId?: string;
+  status?: PurchaseStatus;
+  inventoryItemId?: string;
+}): Promise<PurchaseRecord> {
+  const res = await fetch('/api/purchases', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<PurchaseRecord>>(res);
+  return payload.item;
+}
+
+export async function updatePurchaseApi(
+  purchaseId: string,
+  data: {
+    vendorName?: string;
+    vendorGstin?: string;
+    invoiceNumber?: string;
+    itemCategory?: PurchaseCategory;
+    quantity?: number;
+    unitPrice?: number;
+    gstAmount?: number;
+    paidAmount?: number;
+    paymentMode?: PurchasePaymentMode;
+    purchaseDate?: string;
+    subBrandId?: string;
+    status?: 'ordered' | 'paid';
+  }
+): Promise<PurchaseRecord> {
+  const res = await fetch(`/api/purchases/${encodeURIComponent(purchaseId)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<PurchaseRecord>>(res);
+  return payload.item;
+}
+
+export async function receivePurchaseApi(
+  purchaseId: string,
+  inventoryItemId?: string
+): Promise<{ item: PurchaseRecord; alreadyReceived: boolean }> {
+  const res = await fetch(`/api/purchases/${encodeURIComponent(purchaseId)}/receive`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(inventoryItemId ? { inventoryItemId } : {}),
+  });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    alreadyReceived: boolean;
+    item: PurchaseRecord;
+    error?: string;
+  }>(res);
+  return { item: payload.item, alreadyReceived: Boolean(payload.alreadyReceived) };
+}
+
+export async function cancelPurchaseApi(purchaseId: string): Promise<PurchaseRecord> {
+  const res = await fetch(`/api/purchases/${encodeURIComponent(purchaseId)}/cancel`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({}),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<PurchaseRecord>>(res);
+  return payload.item;
+}
+
+export async function createInventoryItemApi(data: {
+  skuCode: string;
+  name: string;
+  category: InventoryCategory;
+  unit: InventoryUnit;
+  quantityOnHand: number;
+  reorderLevel: number;
+  unitCost: number;
+  subBrandId?: string;
+}): Promise<InventoryItemRecord> {
+  const res = await fetch('/api/inventory', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<InventoryItemRecord>>(res);
+  return payload.item;
+}
+
+export async function updateInventoryItemApi(
+  itemId: string,
+  data: {
+    skuCode?: string;
+    name?: string;
+    category?: InventoryCategory;
+    unit?: InventoryUnit;
+    reorderLevel?: number;
+    unitCost?: number;
+    subBrandId?: string;
+  }
+): Promise<InventoryItemRecord> {
+  const res = await fetch(`/api/inventory/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<InventoryItemRecord>>(res);
+  return payload.item;
+}
+
+export async function recordStockMovementApi(
+  itemId: string,
+  data: {
+    movementType: StockMovementType;
+    quantity: number;
+    reason: string;
+  }
+): Promise<{ item: InventoryItemRecord; movement: StockMovementRecord }> {
+  const res = await fetch(`/api/inventory/${encodeURIComponent(itemId)}/movements`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    item: InventoryItemRecord;
+    movement: StockMovementRecord;
+    error?: string;
+  }>(res);
+  return { item: payload.item, movement: payload.movement };
+}
+
