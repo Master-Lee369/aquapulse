@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import cookieParser from 'cookie-parser';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -6,6 +7,13 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import mongoose from 'mongoose';
 import { connectToMongo, getMongoStatus } from './server/db.ts';
+import { requireAuth, requireCsrf, requireRole } from './server/middleware/auth.ts';
+import authRouter from './server/routes/auth.ts';
+import companyRouter from './server/routes/company.ts';
+import invoicesRouter from './server/routes/invoices.ts';
+import paymentsRouter from './server/routes/payments.ts';
+import productionRecordsRouter from './server/routes/productionRecords.ts';
+import subBrandsRouter from './server/routes/subBrands.ts';
 import {
   AuditLog,
   Company,
@@ -30,6 +38,7 @@ async function startServer() {
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
 
   // Attempt MongoDB Atlas connection on server startup (server-only)
   try {
@@ -37,6 +46,13 @@ async function startServer() {
   } catch {
     // Error logged in connectToMongo; /api/health reports live disconnected state (503)
   }
+
+  app.use('/api/auth', authRouter);
+  app.use('/api/sub-brands', subBrandsRouter);
+  app.use('/api/production-records', productionRecordsRouter);
+  app.use('/api/invoices', invoicesRouter);
+  app.use('/api/payments', paymentsRouter);
+  app.use('/api/company', companyRouter);
 
   app.get('/api/health', async (_req, res) => {
     const status = getMongoStatus();
@@ -199,6 +215,66 @@ async function startServer() {
       });
     }
   });
+
+  app.post(
+    '/api/dev/test-auth-subbrand',
+    requireCsrf,
+    requireAuth,
+    requireRole(['admin']),
+    async (req, res) => {
+      if (process.env.NODE_ENV === 'production') {
+        return res.status(404).json({ ok: false, error: 'Not found' });
+      }
+      try {
+        await connectToMongo();
+        const subBrand = await SubBrand.create({
+          companyId: req.auth!.companyId,
+          ownerId: req.auth!.userId,
+          brandName: `Step3 Test Brand ${Date.now()}`,
+          partnerContact: 'Test Partner',
+          gstin: '27AABCS1429B1Z5',
+          primarySku: '1L Mineral Bottle (12-pack)',
+          monthlyQuotaCases: 5000,
+          ratePerCase: 150,
+          status: 'active',
+        });
+        return res.status(201).json({ ok: true, subBrandId: String(subBrand._id) });
+      } catch (err) {
+        return res.status(500).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to create test sub-brand.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/dev/test-auth-cleanup',
+    requireCsrf,
+    requireAuth,
+    requireRole(['admin']),
+    async (req, res) => {
+      if (process.env.NODE_ENV === 'production') {
+        return res.status(404).json({ ok: false, error: 'Not found' });
+      }
+      try {
+        await connectToMongo();
+        const companyId = req.auth!.companyId;
+        await Payment.deleteMany({ companyId });
+        await GstInvoice.deleteMany({ companyId });
+        await ProductionRecord.deleteMany({ companyId });
+        await SubBrand.deleteMany({ companyId });
+        await User.deleteMany({ companyId });
+        await Company.deleteOne({ _id: companyId });
+        return res.status(200).json({ ok: true, cleanedCompanyId: companyId });
+      } catch (err) {
+        return res.status(500).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to cleanup test records.',
+        });
+      }
+    }
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

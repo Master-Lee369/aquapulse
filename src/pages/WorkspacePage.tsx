@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { signOut, type User } from 'firebase/auth';
 import { Link } from 'react-router-dom';
 import {
   Bar,
@@ -16,44 +15,53 @@ import {
   AddBatchModal,
   AddInvoiceModal,
   AddSubBrandModal,
+  AssignSubBrandOwnerModal,
+  RecordPaymentModal,
 } from '../components/workspace/WorkspaceModals';
-import { auth } from '../firebase';
 import {
-  createBatchRecord,
-  createGstInvoiceRecord,
-  createSubBrandRecord,
-  deleteBatchRecord,
-  deleteInvoiceRecord,
-  seedSamplePlantRecords,
-  toggleSubBrandStatus,
-  updateBatchStatus,
-  updateCompanyDetails,
-  updateInvoiceStatus,
-  updateUserRole,
-} from '../services/aquapulseData';
+  createGstInvoiceApi,
+  createProductionRecordApi,
+  createSubBrandApi,
+  createSubBrandOwnerApi,
+  deleteInvoiceApi,
+  deleteProductionRecordApi,
+  recordPaymentApi,
+  reversePaymentApi,
+  seedCompanySampleApi,
+  toggleSubBrandStatusApi,
+  updateCompanyApi,
+  updateInvoiceStatusApi,
+  updateProductionStatusApi,
+} from '../services/workspaceApi';
 import type {
   BatchStatus,
   Company,
   GstInvoice,
   InvoiceStatus,
+  PaymentRecord,
   ProductionBatch,
   SubBrand,
   UserProfile,
   UserRole,
 } from '../types/aquapulse';
-import { calculateGstBreakup, formatInr, formatNumber, GSTIN_REGEX, PACKAGED_WATER_HSN } from '../utils/gst';
+import { formatInr, formatNumber, GSTIN_REGEX, PACKAGED_WATER_HSN } from '../utils/gst';
 
 type NavTab = 'overview' | 'production' | 'subbrands' | 'invoices' | 'settings';
 
 interface WorkspacePageProps {
-  currentUser: User | null;
+  currentUser: UserProfile | null;
   profile: UserProfile;
   company: Company;
   subBrands: SubBrand[];
   batches: ProductionBatch[];
   invoices: GstInvoice[];
+  payments: PaymentRecord[];
+  loadingData?: boolean;
+  loadError?: string | null;
   isDemoMode: boolean;
+  onRefreshWorkspace?: () => Promise<void>;
   onExitDemo?: () => void;
+  onLogout?: () => Promise<void> | void;
   onDemoMutate?: {
     seed: () => void;
     setRole: (role: UserRole) => void;
@@ -77,7 +85,6 @@ interface WorkspacePageProps {
     deleteInvoice: (id: string) => void;
     updateCompany: (data: Omit<Company, 'id' | 'ownerId'>) => void;
   };
-  onProfileChange?: (profile: UserProfile) => void;
   onCompanyChange?: (company: Company) => void;
 }
 
@@ -88,10 +95,14 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   subBrands,
   batches,
   invoices,
+  payments,
+  loadingData = false,
+  loadError = null,
   isDemoMode,
+  onRefreshWorkspace,
   onExitDemo,
+  onLogout,
   onDemoMutate,
-  onProfileChange,
   onCompanyChange,
 }) => {
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
@@ -103,12 +114,16 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [invoiceSearch, setInvoiceSearch] = useState('');
   const [invoiceStatusFilter, setInvoiceStatusFilter] = useState<'all' | InvoiceStatus>('all');
 
-  // Modals
+  // Modals & operation feedback
   const [showAddSubBrand, setShowAddSubBrand] = useState(false);
   const [showAddBatch, setShowAddBatch] = useState(false);
   const [showAddInvoice, setShowAddInvoice] = useState(false);
+  const [paymentBatch, setPaymentBatch] = useState<ProductionBatch | null>(null);
+  const [ownerSubBrandId, setOwnerSubBrandId] = useState<string | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<GstInvoice | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [ownerNotice, setOwnerNotice] = useState<string | null>(null);
 
   // Settings form state
   const [settingsName, setSettingsName] = useState(company.name);
@@ -119,8 +134,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [settingsFssai, setSettingsFssai] = useState(company.fssaiLicense);
   const [settingsPlantCode, setSettingsPlantCode] = useState(company.plantCode);
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+  const [previewAsSubBrand, setPreviewAsSubBrand] = useState(false);
 
-  const isSubBrandView = profile.role === 'sub_brand_owner';
+  const isAccountAdmin = profile.role === 'admin' || profile.role === 'plant_admin';
+  const isSubBrandView = isDemoMode
+    ? profile.role === 'sub_brand_owner'
+    : !isAccountAdmin || previewAsSubBrand;
+  const canEdit = isDemoMode ? !isSubBrandView : isAccountAdmin && !isSubBrandView;
   const activeSubBrandId = useMemo(() => {
     if (!isSubBrandView) return null;
     if (profile.subBrandId && subBrands.some((s) => s.id === profile.subBrandId)) {
@@ -199,25 +219,38 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     });
   }, [scopedInvoices, invoiceStatusFilter, invoiceSearch]);
 
+  const runMutation = async (fn: () => Promise<void>) => {
+    setActionError(null);
+    try {
+      await fn();
+      await onRefreshWorkspace?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Operation failed. Please try again.');
+    }
+  };
+
   const handleSeedData = async () => {
     setSeeding(true);
+    setActionError(null);
     try {
       if (isDemoMode && onDemoMutate) {
         onDemoMutate.seed();
       } else if (currentUser) {
-        await seedSamplePlantRecords(company.id, currentUser.uid);
+        await seedCompanySampleApi();
+        await onRefreshWorkspace?.();
       }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to seed sample plant records.');
     } finally {
       setSeeding(false);
     }
   };
 
-  const handleRoleSwitch = async (nextRole: UserRole) => {
+  const handleRoleSwitch = (nextRole: UserRole) => {
     if (isDemoMode && onDemoMutate) {
       onDemoMutate.setRole(nextRole);
-    } else if (currentUser) {
-      await updateUserRole(currentUser.uid, nextRole, subBrands[0]?.id || '');
-      onProfileChange?.({ ...profile, role: nextRole, subBrandId: subBrands[0]?.id || '' });
+    } else if (isAccountAdmin) {
+      setPreviewAsSubBrand(nextRole === 'sub_brand_owner');
     }
     if (nextRole === 'sub_brand_owner' && activeTab === 'settings') {
       setActiveTab('overview');
@@ -284,9 +317,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       onDemoMutate.updateCompany(payload);
       setSettingsNotice('Plant settings updated in preview workspace.');
     } else {
-      await updateCompanyDetails(company.id, payload);
-      onCompanyChange?.({ ...company, ...payload });
-      setSettingsNotice('Plant settings saved to Firestore.');
+      try {
+        const updated = await updateCompanyApi(payload);
+        onCompanyChange?.(updated);
+        setSettingsNotice('Plant settings saved to MongoDB Atlas.');
+      } catch (err) {
+        setSettingsNotice(err instanceof Error ? err.message : 'Failed to update plant settings.');
+      }
     }
   };
 
@@ -340,39 +377,41 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         </div>
 
         <div className="p-4 border-t border-border-subtle space-y-3">
-          <div className="rounded-card bg-mist p-3 space-y-2">
-            <p className="text-xs font-semibold text-deep-teal">Role View</p>
-            <div className="grid grid-cols-2 gap-1 bg-surface p-1 rounded-md border border-border-subtle">
-              <button
-                type="button"
-                onClick={() => handleRoleSwitch('plant_admin')}
-                className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  profile.role === 'plant_admin'
-                    ? 'bg-deep-teal text-on-deep-teal'
-                    : 'text-muted hover:text-deep-teal'
-                }`}
-              >
-                Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRoleSwitch('sub_brand_owner')}
-                className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  profile.role === 'sub_brand_owner'
-                    ? 'bg-deep-teal text-on-deep-teal'
-                    : 'text-muted hover:text-deep-teal'
-                }`}
-              >
-                Sub-Brand
-              </button>
+          {(isDemoMode || isAccountAdmin) && (
+            <div className="rounded-card bg-mist p-3 space-y-2">
+              <p className="text-xs font-semibold text-deep-teal">Preview as sub-brand</p>
+              <div className="grid grid-cols-2 gap-1 bg-surface p-1 rounded-md border border-border-subtle">
+                <button
+                  type="button"
+                  onClick={() => handleRoleSwitch(isDemoMode ? 'plant_admin' : 'admin')}
+                  className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    !isSubBrandView
+                      ? 'bg-deep-teal text-on-deep-teal'
+                      : 'text-muted hover:text-deep-teal'
+                  }`}
+                >
+                  Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRoleSwitch('sub_brand_owner')}
+                  className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isSubBrandView
+                      ? 'bg-deep-teal text-on-deep-teal'
+                      : 'text-muted hover:text-deep-teal'
+                  }`}
+                >
+                  Sub-Brand
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="flex items-center justify-between gap-2 px-1">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-deep-teal truncate">{profile.displayName}</p>
               <p className="text-[11px] text-muted truncate">
-                {isDemoMode ? 'Sample Plant Preview' : 'Synced Workspace'}
+                {isDemoMode ? 'Demo Mode (Not Saved)' : 'MongoDB Synced'}
               </p>
             </div>
             {isDemoMode && onExitDemo ? (
@@ -386,7 +425,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => void signOut(auth)}
+                onClick={() => void onLogout?.()}
                 className="text-xs font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
               >
                 Sign Out
@@ -439,7 +478,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               <span className="text-xs font-semibold text-deep-teal">{profile.displayName}</span>
               <button
                 type="button"
-                onClick={() => (isDemoMode && onExitDemo ? onExitDemo() : void signOut(auth))}
+                onClick={() => (isDemoMode && onExitDemo ? onExitDemo() : void onLogout?.())}
                 className="text-xs font-semibold text-deep-teal underline"
               >
                 {isDemoMode ? 'Sign In' : 'Sign Out'}
@@ -465,7 +504,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             </button>
             <div className="min-w-0">
               <p className="text-xs text-muted truncate">
-                {company.name} / {isSubBrandView ? 'Sub-Brand Owner Portal' : 'Plant Admin Console'}
+                {company.name} / {isSubBrandView ? 'Sub-Brand Owner Portal (Read-Only)' : 'Plant Admin Console'}
+                {isDemoMode ? ' · Demo Mode' : ''}
               </p>
               <h1 className="font-headline text-xl font-semibold text-deep-teal truncate">
                 {activeSectionTitle}
@@ -474,7 +514,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {activeTab === 'production' && (
+            {canEdit && activeTab === 'production' && (
               <button
                 type="button"
                 onClick={() => setShowAddBatch(true)}
@@ -484,7 +524,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 + Log Batch
               </button>
             )}
-            {activeTab === 'subbrands' && (
+            {canEdit && activeTab === 'subbrands' && (
               <button
                 type="button"
                 onClick={() => setShowAddSubBrand(true)}
@@ -493,7 +533,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 + Add Sub-Brand
               </button>
             )}
-            {(activeTab === 'overview' || activeTab === 'invoices') && (
+            {canEdit && (activeTab === 'overview' || activeTab === 'invoices') && (
               <button
                 type="button"
                 onClick={() => setShowAddInvoice(true)}
@@ -507,34 +547,111 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         </header>
 
         <main className="flex-1 p-6 max-w-[1280px] w-full mx-auto space-y-6">
+          {isDemoMode && (
+            <div className="rounded-card bg-surface border border-border-subtle px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-deep-teal font-medium">
+                Sample Plant Demo Mode — changes stay in browser memory only and are not written to MongoDB Atlas.
+              </span>
+              {onExitDemo && (
+                <button
+                  type="button"
+                  onClick={onExitDemo}
+                  className="font-semibold text-deep-teal underline cursor-pointer"
+                >
+                  Exit Demo &amp; Sign In
+                </button>
+              )}
+            </div>
+          )}
+
+          {loadError && (
+            <div
+              className="rounded-card bg-error/10 border border-error/30 px-5 py-3.5 flex items-center justify-between gap-4 text-xs text-error"
+              role="alert"
+            >
+              <span>{loadError}</span>
+              {onRefreshWorkspace && (
+                <button
+                  type="button"
+                  onClick={() => void onRefreshWorkspace()}
+                  className="font-semibold underline shrink-0 cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {actionError && (
+            <div
+              className="rounded-card bg-error/10 border border-error/30 px-5 py-3 flex items-center justify-between gap-4 text-xs text-error"
+              role="alert"
+            >
+              <span>{actionError}</span>
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                className="font-semibold underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {ownerNotice && (
+            <div
+              className="rounded-card bg-mist border border-border-subtle px-5 py-3 flex items-center justify-between gap-4 text-xs text-deep-teal"
+              role="status"
+            >
+              <span>{ownerNotice}</span>
+              <button
+                type="button"
+                onClick={() => setOwnerNotice(null)}
+                className="font-semibold underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {loadingData && subBrands.length === 0 && batches.length === 0 && invoices.length === 0 && (
+            <div className="rounded-panel bg-surface border border-border-subtle p-8 text-center text-sm text-muted">
+              Loading bottling plant records from MongoDB Atlas...
+            </div>
+          )}
+
           {/* Empty Onboarding Banner when no sub-brands/batches exist */}
-          {subBrands.length === 0 && (
+          {!loadingData && !loadError && subBrands.length === 0 && (
             <div className="rounded-panel bg-surface border border-border-subtle p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
               <div className="space-y-1.5">
                 <h2 className="font-headline text-xl font-semibold text-deep-teal">
                   Your bottling plant workspace is ready
                 </h2>
                 <p className="text-sm text-muted max-w-xl">
-                  Add your first OEM sub-brand partner to start logging batches and issuing HSN {PACKAGED_WATER_HSN} GST invoices, or load sample Sahyadri Waters records to explore.
+                  {canEdit
+                    ? `Add your first OEM sub-brand partner to start logging batches and issuing HSN ${PACKAGED_WATER_HSN} GST invoices, or load sample Sahyadri Waters records.`
+                    : 'No records are assigned to your sub-brand yet. Ask your Plant Admin to log production or assign your sub-brand.'}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void handleSeedData()}
-                  disabled={seeding}
-                  className="rounded-full bg-deep-teal text-on-deep-teal px-5 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-deep-teal-dark transition-colors disabled:opacity-60"
-                >
-                  {seeding ? 'Loading records...' : 'Load Sample Plant Data'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAddSubBrand(true)}
-                  className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer hover:opacity-90"
-                >
-                  + Add Sub-Brand
-                </button>
-              </div>
+              {canEdit && (
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleSeedData()}
+                    disabled={seeding}
+                    className="rounded-full bg-deep-teal text-on-deep-teal px-5 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer hover:bg-deep-teal-dark transition-colors disabled:opacity-60"
+                  >
+                    {seeding ? 'Loading records...' : 'Load Sample Plant Data'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSubBrand(true)}
+                    className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer hover:opacity-90"
+                  >
+                    + Add Sub-Brand
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -690,102 +807,134 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                       <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
                         <th className="py-3 px-4 font-medium">Batch Code</th>
                         <th className="py-3 px-4 font-medium">Sub-Brand / SKU</th>
-                        <th className="py-3 px-4 font-medium text-right">Cases</th>
-                        <th className="py-3 px-4 font-medium text-right">TDS (ppm)</th>
-                        <th className="py-3 px-4 font-medium text-right">pH</th>
+                        <th className="py-3 px-4 font-medium text-right">Quantity</th>
+                        <th className="py-3 px-4 font-medium text-right">Total</th>
+                        <th className="py-3 px-4 font-medium text-right">Paid</th>
+                        <th className="py-3 px-4 font-medium text-right">Balance</th>
+                        <th className="py-3 px-4 font-medium text-right">TDS / pH</th>
                         <th className="py-3 px-4 font-medium">QC State</th>
-                        <th className="py-3 px-4 font-medium text-right">Actions</th>
+                        {canEdit && <th className="py-3 px-4 font-medium text-right">Actions</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-subtle text-sm">
-                      {filteredBatches.map((b) => (
-                        <tr key={b.id} className="hover:bg-mist/30 transition-colors">
-                          <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
-                            {b.batchCode}
-                          </td>
-                          <td className="py-3 px-4">
-                            <p className="font-medium text-on-surface">{b.subBrandName}</p>
-                            <p className="text-xs text-muted">{b.sku}</p>
-                          </td>
-                          <td className="py-3 px-4 font-mono tabular-nums text-right">
-                            {formatNumber(b.casesProduced)}
-                          </td>
-                          <td className="py-3 px-4 font-mono tabular-nums text-right">{b.tdsPpm}</td>
-                          <td className="py-3 px-4 font-mono tabular-nums text-right">{b.phLevel}</td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                                b.status === 'dispatched'
-                                  ? 'text-success'
-                                  : b.status === 'approved'
-                                  ? 'text-deep-teal'
-                                  : 'text-warning'
-                              }`}
-                            >
-                              <span className="material-symbols-outlined text-base" aria-hidden="true">
-                                {b.status === 'dispatched'
-                                  ? 'local_shipping'
-                                  : b.status === 'approved'
-                                  ? 'verified'
-                                  : 'science'}
-                              </span>
-                              <span>
-                                {b.status === 'qc_pending'
-                                  ? 'QC Pending'
-                                  : b.status === 'approved'
-                                  ? 'Approved'
-                                  : 'Dispatched'}
-                              </span>
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                            {b.status === 'qc_pending' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  isDemoMode && onDemoMutate
-                                    ? onDemoMutate.setBatchStatus(b.id, 'approved')
-                                    : void updateBatchStatus(company.id, b.id, 'approved')
-                                }
-                                className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                      {filteredBatches.map((b) => {
+                        const qty = b.quantity ?? b.casesProduced;
+                        const totalAmt = b.totalAmount ?? 0;
+                        const paidAmt = b.paidAmount ?? 0;
+                        const balanceAmt = b.balanceAmount ?? Math.max(0, totalAmt - paidAmt);
+                        return (
+                          <tr key={b.id} className="hover:bg-mist/30 transition-colors">
+                            <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
+                              {b.batchCode}
+                            </td>
+                            <td className="py-3 px-4">
+                              <p className="font-medium text-on-surface">{b.subBrandName}</p>
+                              <p className="text-xs text-muted">
+                                {b.sku}
+                                {b.productType ? ` · ${b.productType}` : ''}
+                              </p>
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                              {formatNumber(qty)} {b.unit || 'cases'}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                              {formatInr(totalAmt)}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap text-success">
+                              {formatInr(paidAmt)}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap font-semibold text-deep-teal">
+                              {formatInr(balanceAmt)}
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                              {b.tdsPpm} · {b.phLevel}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                                  b.status === 'dispatched'
+                                    ? 'text-success'
+                                    : b.status === 'approved'
+                                    ? 'text-deep-teal'
+                                    : 'text-warning'
+                                }`}
                               >
-                                Approve QC
-                              </button>
+                                <span className="material-symbols-outlined text-base" aria-hidden="true">
+                                  {b.status === 'dispatched'
+                                    ? 'local_shipping'
+                                    : b.status === 'approved'
+                                    ? 'verified'
+                                    : 'science'}
+                                </span>
+                                <span>
+                                  {b.status === 'qc_pending'
+                                    ? 'QC Pending'
+                                    : b.status === 'approved'
+                                    ? 'Approved'
+                                    : 'Dispatched'}
+                                </span>
+                              </span>
+                            </td>
+                            {canEdit && (
+                              <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                                {!isDemoMode && totalAmt > 0 && balanceAmt > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPaymentBatch(b)}
+                                    className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                                  >
+                                    Record Payment
+                                  </button>
+                                )}
+                                {b.status === 'qc_pending' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      isDemoMode && onDemoMutate
+                                        ? onDemoMutate.setBatchStatus(b.id, 'approved')
+                                        : void runMutation(() => updateProductionStatusApi(b.id, 'approved').then(() => undefined))
+                                    }
+                                    className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
+                                  >
+                                    Approve QC
+                                  </button>
+                                )}
+                                {b.status === 'approved' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      isDemoMode && onDemoMutate
+                                        ? onDemoMutate.setBatchStatus(b.id, 'dispatched')
+                                        : void runMutation(() => updateProductionStatusApi(b.id, 'dispatched').then(() => undefined))
+                                    }
+                                    className="text-xs font-semibold text-success hover:underline cursor-pointer"
+                                  >
+                                    Dispatch
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isDemoMode && onDemoMutate
+                                      ? onDemoMutate.deleteBatch(b.id)
+                                      : void runMutation(() => deleteProductionRecordApi(b.id))
+                                  }
+                                  className="text-xs font-medium text-error hover:underline cursor-pointer"
+                                >
+                                  Delete
+                                </button>
+                              </td>
                             )}
-                            {b.status === 'approved' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  isDemoMode && onDemoMutate
-                                    ? onDemoMutate.setBatchStatus(b.id, 'dispatched')
-                                    : void updateBatchStatus(company.id, b.id, 'dispatched')
-                                }
-                                className="text-xs font-semibold text-success hover:underline cursor-pointer"
-                              >
-                                Dispatch
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                isDemoMode && onDemoMutate
-                                  ? onDemoMutate.deleteBatch(b.id)
-                                  : void deleteBatchRecord(company.id, b.id)
-                              }
-                              className="text-xs font-medium text-error hover:underline cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
               ) : (
                 <div className="p-12 text-center space-y-3">
                   <p className="text-sm text-muted">No production batches match your current filter.</p>
-                  {subBrands.length > 0 && (
+                  {canEdit && subBrands.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowAddBatch(true)}
@@ -794,6 +943,59 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                       Log First Batch
                     </button>
                   )}
+                </div>
+              )}
+
+              {!isDemoMode && payments.length > 0 && (
+                <div className="border-t border-border-subtle">
+                  <div className="px-4 py-3 bg-mist/40 flex items-center justify-between">
+                    <h3 className="text-xs font-semibold text-deep-teal">Recorded Payments</h3>
+                    <span className="text-xs text-muted">{payments.length} entries</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-border-subtle text-xs text-muted">
+                          <th className="py-2.5 px-4 font-medium">Reference</th>
+                          <th className="py-2.5 px-4 font-medium">Mode</th>
+                          <th className="py-2.5 px-4 font-medium text-right">Amount</th>
+                          <th className="py-2.5 px-4 font-medium">Status</th>
+                          {canEdit && <th className="py-2.5 px-4 font-medium text-right">Actions</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-subtle text-xs">
+                        {payments.map((p) => (
+                          <tr key={p.id}>
+                            <td className="py-2.5 px-4 font-mono text-deep-teal">{p.referenceNumber}</td>
+                            <td className="py-2.5 px-4 uppercase text-muted">{p.mode}</td>
+                            <td className="py-2.5 px-4 font-mono tabular-nums text-right">
+                              {formatInr(p.amount)}
+                            </td>
+                            <td className="py-2.5 px-4 capitalize font-semibold">
+                              <span className={p.status === 'cleared' ? 'text-success' : 'text-error'}>
+                                {p.status}
+                              </span>
+                            </td>
+                            {canEdit && (
+                              <td className="py-2.5 px-4 text-right">
+                                {p.status === 'cleared' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runMutation(() => reversePaymentApi(p.id).then(() => undefined))
+                                    }
+                                    className="text-xs font-medium text-error hover:underline cursor-pointer"
+                                  >
+                                    Reverse
+                                  </button>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -806,7 +1008,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 scopedSubBrands.map((sb) => {
                   const produced = scopedBatches
                     .filter((b) => b.subBrandId === sb.id)
-                    .reduce((acc, b) => acc + b.casesProduced, 0);
+                    .reduce((acc, b) => acc + (b.quantity ?? b.casesProduced), 0);
                   const pct = Math.min(100, Math.round((produced / sb.monthlyQuotaCases) * 100));
                   return (
                     <div
@@ -823,24 +1025,38 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                           </p>
                           <p className="font-mono text-xs text-muted mt-1">GSTIN: {sb.gstin}</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextStatus = sb.status === 'active' ? 'paused' : 'active';
-                            if (isDemoMode && onDemoMutate) {
-                              onDemoMutate.toggleSubBrand(sb.id, nextStatus);
-                            } else {
-                              void toggleSubBrandStatus(company.id, sb.id, nextStatus);
-                            }
-                          }}
-                          className={`text-xs font-semibold px-3 py-1 rounded-md border cursor-pointer whitespace-nowrap ${
-                            sb.status === 'active'
-                              ? 'border-success/30 text-success bg-success/5'
-                              : 'border-warning/30 text-warning bg-warning/5'
-                          }`}
-                        >
-                          {sb.status === 'active' ? 'Active' : 'Paused'}
-                        </button>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextStatus = sb.status === 'active' ? 'paused' : 'active';
+                              if (isDemoMode && onDemoMutate) {
+                                onDemoMutate.toggleSubBrand(sb.id, nextStatus);
+                              } else {
+                                void runMutation(() =>
+                                  toggleSubBrandStatusApi(sb.id, nextStatus).then(() => undefined)
+                                );
+                              }
+                            }}
+                            className={`text-xs font-semibold px-3 py-1 rounded-md border cursor-pointer whitespace-nowrap ${
+                              sb.status === 'active'
+                                ? 'border-success/30 text-success bg-success/5'
+                                : 'border-warning/30 text-warning bg-warning/5'
+                            }`}
+                          >
+                            {sb.status === 'active' ? 'Active' : 'Paused'}
+                          </button>
+                        ) : (
+                          <span
+                            className={`text-xs font-semibold px-3 py-1 rounded-md border whitespace-nowrap ${
+                              sb.status === 'active'
+                                ? 'border-success/30 text-success bg-success/5'
+                                : 'border-warning/30 text-warning bg-warning/5'
+                            }`}
+                          >
+                            {sb.status === 'active' ? 'Active' : 'Paused'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="space-y-2">
@@ -858,11 +1074,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between border-t border-border-subtle pt-4 text-xs">
-                        <span className="text-muted">Contract Bottling Rate</span>
-                        <span className="font-mono tabular-nums font-semibold text-deep-teal">
-                          {formatInr(sb.ratePerCase)} / case
-                        </span>
+                      <div className="flex items-center justify-between border-t border-border-subtle pt-4 text-xs gap-3">
+                        <div>
+                          <span className="text-muted">Rate: </span>
+                          <span className="font-mono tabular-nums font-semibold text-deep-teal">
+                            {formatInr(sb.ratePerCase)} / case
+                          </span>
+                        </div>
+                        {!isDemoMode && canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => setOwnerSubBrandId(sb.id)}
+                            className="text-xs font-semibold text-deep-teal hover:underline whitespace-nowrap cursor-pointer"
+                          >
+                            + Create Owner Login
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -870,13 +1097,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               ) : (
                 <div className="md:col-span-2 rounded-panel bg-surface border border-border-subtle p-12 text-center space-y-3">
                   <p className="text-sm text-muted">No OEM sub-brands registered under this plant yet.</p>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddSubBrand(true)}
-                    className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
-                  >
-                    + Add First Sub-Brand
-                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddSubBrand(true)}
+                      className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      + Add First Sub-Brand
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -991,39 +1220,39 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                               >
                                 Preview
                               </button>
-                              {inv.status === 'draft' && (
+                              {canEdit && inv.status === 'draft' && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     isDemoMode && onDemoMutate
                                       ? onDemoMutate.setInvoiceStatus(inv.id, 'issued')
-                                      : void updateInvoiceStatus(company.id, inv.id, 'issued')
+                                      : void runMutation(() => updateInvoiceStatusApi(inv.id, 'issued').then(() => undefined))
                                   }
                                   className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
                                 >
                                   Issue
                                 </button>
                               )}
-                              {inv.status === 'issued' && (
+                              {canEdit && inv.status === 'issued' && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     isDemoMode && onDemoMutate
                                       ? onDemoMutate.setInvoiceStatus(inv.id, 'paid')
-                                      : void updateInvoiceStatus(company.id, inv.id, 'paid')
+                                      : void runMutation(() => updateInvoiceStatusApi(inv.id, 'paid').then(() => undefined))
                                   }
                                   className="text-xs font-semibold text-success hover:underline cursor-pointer"
                                 >
                                   Mark Paid
                                 </button>
                               )}
-                              {inv.status !== 'paid' && (
+                              {canEdit && inv.status !== 'paid' && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     isDemoMode && onDemoMutate
                                       ? onDemoMutate.deleteInvoice(inv.id)
-                                      : void deleteInvoiceRecord(company.id, inv.id)
+                                      : void runMutation(() => deleteInvoiceApi(inv.id))
                                   }
                                   className="text-xs font-medium text-error hover:underline cursor-pointer"
                                 >
@@ -1040,7 +1269,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               ) : (
                 <div className="p-12 text-center space-y-3">
                   <p className="text-sm text-muted">No GST invoices found for the selected filter.</p>
-                  {subBrands.length > 0 && (
+                  {canEdit && subBrands.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowAddInvoice(true)}
@@ -1170,7 +1399,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             if (isDemoMode && onDemoMutate) {
               onDemoMutate.addSubBrand(data);
             } else if (currentUser) {
-              await createSubBrandRecord(company.id, currentUser.uid, data);
+              await createSubBrandApi(data);
+              await onRefreshWorkspace?.();
             }
           }}
         />
@@ -1184,7 +1414,19 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             if (isDemoMode && onDemoMutate) {
               onDemoMutate.addBatch(data);
             } else if (currentUser) {
-              await createBatchRecord(company.id, currentUser.uid, data);
+              await createProductionRecordApi({
+                subBrandId: data.subBrandId,
+                batchCode: data.batchCode,
+                productType: data.productType,
+                sku: data.sku,
+                quantity: data.casesProduced,
+                unit: data.unit,
+                unitPrice: data.unitPrice,
+                notes: data.notes,
+                tdsPpm: data.tdsPpm,
+                phLevel: data.phLevel,
+              });
+              await onRefreshWorkspace?.();
             }
           }}
         />
@@ -1198,8 +1440,34 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             if (isDemoMode && onDemoMutate) {
               onDemoMutate.addInvoice(data);
             } else if (currentUser) {
-              await createGstInvoiceRecord(company.id, currentUser.uid, data);
+              await createGstInvoiceApi(data);
+              await onRefreshWorkspace?.();
             }
+          }}
+        />
+      )}
+
+      {paymentBatch && (
+        <RecordPaymentModal
+          batch={paymentBatch}
+          onClose={() => setPaymentBatch(null)}
+          onSubmit={async (data) => {
+            await recordPaymentApi(data);
+            await onRefreshWorkspace?.();
+          }}
+        />
+      )}
+
+      {ownerSubBrandId && (
+        <AssignSubBrandOwnerModal
+          subBrands={subBrands}
+          initialSubBrandId={ownerSubBrandId}
+          onClose={() => setOwnerSubBrandId(null)}
+          onSubmit={async (data) => {
+            const created = await createSubBrandOwnerApi(data);
+            setOwnerNotice(
+              `Created sub_brand_owner account for ${created.email || created.displayName}.`
+            );
           }}
         />
       )}

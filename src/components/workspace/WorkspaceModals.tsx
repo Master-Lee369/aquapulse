@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import type { InvoiceStatus, SubBrand, SupplyType } from '../../types/aquapulse';
+import type {
+  InvoiceStatus,
+  PaymentMode,
+  ProductType,
+  ProductionBatch,
+  ProductionUnit,
+  SubBrand,
+  SupplyType,
+} from '../../types/aquapulse';
 import { calculateGstBreakup, formatInr, GSTIN_REGEX } from '../../utils/gst';
 
 interface ModalBackdropProps {
@@ -190,8 +198,12 @@ interface AddBatchModalProps {
     subBrandId: string;
     subBrandName: string;
     batchCode: string;
+    productType: ProductType;
     sku: string;
     casesProduced: number;
+    unit: ProductionUnit;
+    unitPrice: number;
+    notes: string;
     tdsPpm: number;
     phLevel: number;
   }) => Promise<void>;
@@ -200,12 +212,18 @@ interface AddBatchModalProps {
 export const AddBatchModal: React.FC<AddBatchModalProps> = ({ subBrands, onClose, onSubmit }) => {
   const [subBrandId, setSubBrandId] = useState(subBrands[0]?.id || '');
   const [batchCode, setBatchCode] = useState(`AP-${String(Date.now()).slice(-4)}-L1`);
+  const [productType, setProductType] = useState<ProductType>('1L');
   const [sku, setSku] = useState(subBrands[0]?.primarySku || '1L Mineral Bottle (12-pack)');
   const [casesProduced, setCasesProduced] = useState('800');
+  const [unit, setUnit] = useState<ProductionUnit>('cases');
+  const [unitPrice, setUnitPrice] = useState(String(subBrands[0]?.ratePerCase || 155));
+  const [notes, setNotes] = useState('');
   const [tdsPpm, setTdsPpm] = useState('68');
   const [phLevel, setPhLevel] = useState('7.3');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const computedTotal = Math.round(Number(casesProduced || 0) * Number(unitPrice || 0) * 100) / 100;
 
   const handleForm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -221,8 +239,12 @@ export const AddBatchModal: React.FC<AddBatchModalProps> = ({ subBrands, onClose
         subBrandId: chosen.id,
         subBrandName: chosen.brandName,
         batchCode,
+        productType,
         sku,
         casesProduced: Number(casesProduced),
+        unit,
+        unitPrice: Number(unitPrice),
+        notes,
         tdsPpm: Number(tdsPpm),
         phLevel: Number(phLevel),
       });
@@ -245,7 +267,10 @@ export const AddBatchModal: React.FC<AddBatchModalProps> = ({ subBrands, onClose
               onChange={(e) => {
                 const next = subBrands.find((s) => s.id === e.target.value);
                 setSubBrandId(e.target.value);
-                if (next) setSku(next.primarySku);
+                if (next) {
+                  setSku(next.primarySku);
+                  setUnitPrice(String(next.ratePerCase));
+                }
               }}
               className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
             >
@@ -267,18 +292,56 @@ export const AddBatchModal: React.FC<AddBatchModalProps> = ({ subBrands, onClose
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-deep-teal mb-1">Cases Produced</label>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Product Size</label>
+            <select
+              value={productType}
+              onChange={(e) => setProductType(e.target.value as ProductType)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="300ml">300ml</option>
+              <option value="500ml">500ml</option>
+              <option value="1L">1L</option>
+              <option value="20L">20L</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Quantity Produced</label>
             <input
               type="number"
               required
               min={1}
-              max={1000000}
+              max={10000000}
               value={casesProduced}
               onChange={(e) => setCasesProduced(e.target.value)}
               className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
             />
           </div>
-          <div className="sm:col-span-2">
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Unit</label>
+            <select
+              value={unit}
+              onChange={(e) => setUnit(e.target.value as ProductionUnit)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="cases">Cases</option>
+              <option value="bottles">Bottles</option>
+              <option value="cans">Cans</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Unit Price (INR)</label>
+            <input
+              type="number"
+              required
+              min={0}
+              max={1000000}
+              step="0.01"
+              value={unitPrice}
+              onChange={(e) => setUnitPrice(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
             <label className="block text-xs font-semibold text-deep-teal mb-1">Packaged SKU</label>
             <input
               type="text"
@@ -314,6 +377,24 @@ export const AddBatchModal: React.FC<AddBatchModalProps> = ({ subBrands, onClose
               className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
             />
           </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Shift Notes (Optional)</label>
+            <input
+              type="text"
+              maxLength={300}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Line B morning shift"
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="rounded-card bg-mist p-3.5 flex items-center justify-between text-xs">
+          <span className="text-muted">Calculated Production Total</span>
+          <span className="font-mono tabular-nums font-semibold text-deep-teal text-sm">
+            {formatInr(Number.isFinite(computedTotal) ? computedTotal : 0)}
+          </span>
         </div>
 
         {error && <p className="text-xs text-error">{error}</p>}
@@ -564,6 +645,263 @@ export const AddInvoiceModal: React.FC<AddInvoiceModalProps> = ({
             className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
           >
             {saving ? 'Issuing...' : 'Create Invoice'}
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>
+  );
+};
+
+interface RecordPaymentModalProps {
+  batch: ProductionBatch;
+  onClose: () => void;
+  onSubmit: (data: {
+    productionRecordId: string;
+    subBrandId: string;
+    amount: number;
+    mode: PaymentMode;
+    referenceNumber: string;
+  }) => Promise<void>;
+}
+
+export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
+  batch,
+  onClose,
+  onSubmit,
+}) => {
+  const remaining = Math.max(0, Number(batch.balanceAmount ?? (batch.totalAmount ?? 0) - (batch.paidAmount ?? 0)));
+  const [amount, setAmount] = useState(remaining > 0 ? String(remaining) : '');
+  const [mode, setMode] = useState<PaymentMode>('upi');
+  const [referenceNumber, setReferenceNumber] = useState(`PAY-${String(Date.now()).slice(-6)}`);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      await onSubmit({
+        productionRecordId: batch.id,
+        subBrandId: batch.subBrandId,
+        amount: Number(amount),
+        mode,
+        referenceNumber,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to record payment.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop title={`Record Payment · ${batch.batchCode}`} onClose={onClose}>
+      <form onSubmit={handleForm} className="space-y-4">
+        <div className="rounded-card bg-mist p-3.5 space-y-1 text-xs">
+          <div className="flex justify-between text-muted">
+            <span>Sub-Brand</span>
+            <span className="font-semibold text-deep-teal">{batch.subBrandName}</span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Production Total</span>
+            <span className="font-mono tabular-nums text-on-surface">{formatInr(batch.totalAmount ?? 0)}</span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Paid So Far</span>
+            <span className="font-mono tabular-nums text-on-surface">{formatInr(batch.paidAmount ?? 0)}</span>
+          </div>
+          <div className="flex justify-between border-t border-border-subtle pt-1 font-semibold text-deep-teal">
+            <span>Remaining Balance</span>
+            <span className="font-mono tabular-nums">{formatInr(remaining)}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Amount (INR)</label>
+            <input
+              type="number"
+              required
+              min={1}
+              step="0.01"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Payment Mode</label>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as PaymentMode)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              <option value="upi">UPI</option>
+              <option value="neft">NEFT</option>
+              <option value="rtgs">RTGS</option>
+              <option value="razorpay">Razorpay</option>
+              <option value="card">Card</option>
+              <option value="cheque">Cheque</option>
+              <option value="cash">Cash</option>
+            </select>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Reference / UTR Number</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={referenceNumber}
+              onChange={(e) => setReferenceNumber(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {error && <p className="text-xs text-error">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? 'Recording...' : 'Record Payment'}
+          </button>
+        </div>
+      </form>
+    </ModalBackdrop>
+  );
+};
+
+interface AssignSubBrandOwnerModalProps {
+  subBrands: SubBrand[];
+  initialSubBrandId?: string;
+  onClose: () => void;
+  onSubmit: (data: {
+    subBrandId: string;
+    displayName: string;
+    email: string;
+    password: string;
+  }) => Promise<void>;
+}
+
+export const AssignSubBrandOwnerModal: React.FC<AssignSubBrandOwnerModalProps> = ({
+  subBrands,
+  initialSubBrandId,
+  onClose,
+  onSubmit,
+}) => {
+  const [subBrandId, setSubBrandId] = useState(initialSubBrandId || subBrands[0]?.id || '');
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!subBrandId) {
+      setError('Select a sub-brand first.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSubmit({ subBrandId, displayName, email, password });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create sub-brand owner account.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop title="Create Sub-Brand Owner Login" onClose={onClose}>
+      <form onSubmit={handleForm} className="space-y-4">
+        <div className="rounded-card bg-mist p-3.5 text-xs text-deep-teal">
+          Creates a read-only <span className="font-semibold">sub_brand_owner</span> account scoped exclusively to the selected sub-brand in your company.
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Sub-Brand</label>
+            <select
+              value={subBrandId}
+              onChange={(e) => setSubBrandId(e.target.value)}
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm bg-surface focus:border-deep-teal focus:outline-none"
+            >
+              {subBrands.map((sb) => (
+                <option key={sb.id} value={sb.id}>
+                  {sb.brandName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Owner Name</label>
+            <input
+              type="text"
+              required
+              minLength={1}
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="Ananya Deshmukh"
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Owner Email</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="owner@brand.in"
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-deep-teal mb-1">Password (min 8 chars)</label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              maxLength={128}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Set login password"
+              className="w-full rounded-md border border-border-strong px-3 py-2 text-sm focus:border-deep-teal focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {error && <p className="text-xs text-error">{error}</p>}
+
+        <div className="flex justify-end gap-3 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? 'Creating...' : 'Create Owner Login'}
           </button>
         </div>
       </form>

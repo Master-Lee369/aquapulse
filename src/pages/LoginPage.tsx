@@ -1,37 +1,36 @@
 import React, { useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AquaPulseLogo } from '../components/AquaPulseLogo';
 import { RefractiveBackdrop } from '../components/RefractiveBackdrop';
-import { auth, googleProvider } from '../firebase';
+import { loginWithPassword } from '../services/authApi';
+import type { Company, UserProfile } from '../types/aquapulse';
 
 interface LoginPageProps {
+  onAuthSuccess: (user: UserProfile, company: Company) => void;
   onEnterDemo?: () => void;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onEnterDemo }) => {
-  const [email, setEmail] = useState('rajesh@sahyadriwaters.in');
-  const [password, setPassword] = useState('AquaPulse#2026');
+export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess, onEnterDemo }) => {
+  const navigate = useNavigate();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleGoogleSignIn = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorMessage(null);
     setInfoNotice(null);
     setSubmitting(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const { user, company } = await loginWithPassword(email, password);
+      onAuthSuccess(user, company);
+      navigate('/workspace');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete Google sign-in.';
-      setErrorMessage(
-        msg.includes('popup-closed-by-user')
-          ? 'Sign-in window was closed before completing authentication.'
-          : msg
-      );
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
       setSubmitting(false);
     }
@@ -57,10 +56,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onEnterDemo }) => {
           </div>
         </header>
 
-        <form onSubmit={handleGoogleSignIn} className="space-y-4">
+        <form onSubmit={handleLoginSubmit} className="space-y-4">
           <div>
             <label htmlFor="login-email" className="block font-label text-sm font-medium text-deep-teal mb-1">
-              Workspace Email
+              Email
             </label>
             <input
               id="login-email"
@@ -75,7 +74,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onEnterDemo }) => {
 
           <div>
             <label htmlFor="login-password" className="block font-label text-sm font-medium text-deep-teal mb-1">
-              Access Passphrase
+              Password
             </label>
             <div className="relative">
               <input
@@ -84,6 +83,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onEnterDemo }) => {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
                 className="w-full rounded-md border border-border-strong bg-surface px-4 py-2.5 pr-12 font-body text-[15px] text-on-surface focus:border-deep-teal focus:outline-none focus:ring-2 focus:ring-deep-teal/20"
               />
               <button
@@ -113,7 +113,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onEnterDemo }) => {
               type="button"
               onClick={() =>
                 setInfoNotice(
-                  'AquaPulse authenticates via verified Google Workspace SSO. Click "Sign in with Google" below to access your plant.'
+                  'Contact your Plant Admin to reset a sub-brand owner password or re-register your workspace credentials.'
                 )
               }
               className="font-label text-xs font-medium text-deep-teal hover:underline"
@@ -137,15 +137,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onEnterDemo }) => {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-8 py-3.5 font-label text-sm font-semibold hover:scale-[1.01] active:scale-[0.99] transition-transform duration-150 disabled:opacity-60 cursor-pointer"
+            className="w-full inline-flex items-center justify-center rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-8 py-3.5 font-label text-sm font-semibold hover:scale-[1.01] active:scale-[0.99] transition-transform duration-150 disabled:opacity-60 cursor-pointer"
           >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
-              />
-            </svg>
-            <span>{submitting ? 'Connecting workspace...' : 'Sign in with Google'}</span>
+            <span>{submitting ? 'Signing in...' : 'Sign in'}</span>
           </button>
 
           {onEnterDemo && (

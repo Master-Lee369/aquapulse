@@ -1,7 +1,9 @@
-export type UserRole = 'plant_admin' | 'sub_brand_owner';
+export type UserRole = 'admin' | 'plant_admin' | 'sub_brand_owner';
 
 export interface UserProfile {
+  id?: string;
   uid: string;
+  email?: string;
   displayName: string;
   role: UserRole;
   companyId: string;
@@ -40,6 +42,8 @@ export interface SubBrand {
 }
 
 export type BatchStatus = 'qc_pending' | 'approved' | 'dispatched';
+export type ProductType = '300ml' | '500ml' | '1L' | '20L';
+export type ProductionUnit = 'bottles' | 'cans' | 'cases';
 
 export interface ProductionBatch {
   id: string;
@@ -48,8 +52,18 @@ export interface ProductionBatch {
   subBrandId: string;
   subBrandName: string;
   batchCode: string;
+  productType?: ProductType;
   sku: string;
+  quantity?: number;
   casesProduced: number;
+  unit?: ProductionUnit;
+  unitPrice?: number;
+  totalAmount?: number;
+  paidAmount?: number;
+  balanceAmount?: number;
+  productionDate?: string;
+  productionTime?: string;
+  notes?: string;
   tdsPpm: number;
   phLevel: number;
   status: BatchStatus;
@@ -81,4 +95,24 @@ export interface GstInvoice {
   status: InvoiceStatus;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export type PaymentMode = 'upi' | 'neft' | 'rtgs' | 'cheque' | 'cash' | 'razorpay' | 'card';
+export type PaymentStatus = 'pending' | 'cleared' | 'failed' | 'refunded';
+
+export interface PaymentRecord {
+  id: string;
+  companyId: string;
+  subBrandId?: string | null;
+  invoiceId?: string | null;
+  productionRecordId?: string | null;
+  recordedBy: string;
+  amount: number;
+  mode: PaymentMode;
+  referenceNumber: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  status: PaymentStatus;
+  paidAt: string;
+  createdAt?: unknown;
 }

@@ -235,7 +235,11 @@ async function recomputeOnUpdate(this: mongoose.Query<unknown, IProductionRecord
     delete setObj.casesProduced;
   }
 
-  const existingDoc = await this.model.findOne(this.getFilter()).lean<IProductionRecord | null>();
+  const session = this.getOptions().session ?? null;
+  const existingDoc = await this.model
+    .findOne(this.getFilter())
+    .session(session)
+    .lean<IProductionRecord | null>();
   if (!existingDoc) {
     return;
   }

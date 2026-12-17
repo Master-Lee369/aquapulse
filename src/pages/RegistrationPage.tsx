@@ -1,23 +1,23 @@
 import React, { useState } from 'react';
-import { signInWithPopup, type User } from 'firebase/auth';
 import { Link, useNavigate } from 'react-router-dom';
 import { AquaPulseLogo } from '../components/AquaPulseLogo';
 import { RefractiveBackdrop } from '../components/RefractiveBackdrop';
-import { auth, googleProvider } from '../firebase';
-import { registerPlantWorkspace } from '../services/aquapulseData';
-import type { Company, UserProfile, UserRole } from '../types/aquapulse';
+import { registerCompanyAndAdmin } from '../services/authApi';
+import type { Company, UserProfile } from '../types/aquapulse';
 import { GSTIN_REGEX } from '../utils/gst';
 
 interface RegistrationPageProps {
-  currentUser: User | null;
   onRegistered: (profile: UserProfile, company: Company) => void;
 }
 
 export const RegistrationPage: React.FC<RegistrationPageProps> = ({
-  currentUser,
   onRegistered,
 }) => {
   const navigate = useNavigate();
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [companyName, setCompanyName] = useState('Sahyadri Waters Pvt. Ltd.');
   const [gstin, setGstin] = useState('27AABCS1429B1Z5');
   const [city, setCity] = useState('Pune');
@@ -25,27 +25,12 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
   const [bisLicense, setBisLicense] = useState('CM/L-7800145210');
   const [fssaiLicense, setFssaiLicense] = useState('11523036000412');
   const [plantCode, setPlantCode] = useState('SAH-PUNE-01');
-  const [role, setRole] = useState<UserRole>('plant_admin');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const handleGoogleConnect = async () => {
-    setErrorMsg(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to connect Google account.');
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-
-    if (!currentUser) {
-      setErrorMsg('Please connect your Google account first to verify plant ownership.');
-      return;
-    }
 
     const formattedGstin = gstin.trim().toUpperCase();
     if (!GSTIN_REGEX.test(formattedGstin)) {
@@ -53,13 +38,17 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
       return;
     }
 
+    if (password.length < 8) {
+      setErrorMsg('Password must be at least 8 characters long.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const result = await registerPlantWorkspace({
-        uid: currentUser.uid,
-        email: currentUser.email || 'operator@aquapulse.in',
-        displayName: currentUser.displayName || 'Plant Operator',
-        role,
+      const result = await registerCompanyAndAdmin({
+        displayName,
+        email,
+        password,
         companyName,
         gstin: formattedGstin,
         state: stateName,
@@ -68,7 +57,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
         fssaiLicense,
         plantCode,
       });
-      onRegistered(result.profile, result.company);
+      onRegistered(result.user, result.company);
       navigate('/workspace');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Registration failed. Please verify fields.');
@@ -92,7 +81,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
               Register your bottling plant
             </h1>
             <p className="text-xs text-muted">
-              Configure your GSTIN, BIS certification, and workspace role in under a minute.
+              Configure your admin account, GSTIN, and BIS certification in under a minute.
             </p>
           </div>
           <Link
@@ -103,35 +92,79 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
           </Link>
         </header>
 
-        {/* Google Auth Step */}
-        <div className="rounded-card bg-mist p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined text-deep-teal text-xl shrink-0" aria-hidden="true">
-              {currentUser ? 'verified_user' : 'account_circle'}
-            </span>
-            <div>
+        <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Operator Admin Account */}
+          <div className="rounded-card bg-mist p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-deep-teal text-lg shrink-0" aria-hidden="true">
+                admin_panel_settings
+              </span>
               <p className="text-sm font-semibold text-deep-teal">
-                {currentUser ? `Verified: ${currentUser.displayName || currentUser.email}` : 'Step 1: Verify Operator Identity'}
-              </p>
-              <p className="text-xs text-muted">
-                {currentUser
-                  ? currentUser.email
-                  : 'Connect your Google account so your plant records stay synced securely.'}
+                Plant Admin Account
               </p>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="reg-name" className="block text-xs font-semibold text-deep-teal mb-1">
+                  Admin Name
+                </label>
+                <input
+                  id="reg-name"
+                  type="text"
+                  required
+                  minLength={1}
+                  maxLength={100}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="Rajesh Kulkarni"
+                  className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-on-surface focus:border-deep-teal focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="reg-email" className="block text-xs font-semibold text-deep-teal mb-1">
+                  Work Email
+                </label>
+                <input
+                  id="reg-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@company.in"
+                  className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 text-sm text-on-surface focus:border-deep-teal focus:outline-none"
+                />
+              </div>
+              <div>
+                <label htmlFor="reg-password" className="block text-xs font-semibold text-deep-teal mb-1">
+                  Password (min 8 chars)
+                </label>
+                <div className="relative">
+                  <input
+                    id="reg-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Create password"
+                    className="w-full rounded-md border border-border-strong bg-surface px-3 py-2 pr-10 text-sm text-on-surface focus:border-deep-teal focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute inset-y-0 right-0 px-2.5 flex items-center text-deep-teal"
+                  >
+                    <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                      {showPassword ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
-          {!currentUser && (
-            <button
-              type="button"
-              onClick={handleGoogleConnect}
-              className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
-            >
-              Connect Google
-            </button>
-          )}
-        </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label htmlFor="reg-company" className="block text-xs font-semibold text-deep-teal mb-1">
@@ -237,40 +270,8 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
             </div>
           </div>
 
-          <div>
-            <span className="block text-xs font-semibold text-deep-teal mb-2">
-              Initial Workspace Role
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => setRole('plant_admin')}
-                className={`text-left rounded-card border p-3.5 transition-colors cursor-pointer ${
-                  role === 'plant_admin'
-                    ? 'border-deep-teal bg-light-aqua/40'
-                    : 'border-border-subtle bg-surface hover:bg-mist/60'
-                }`}
-              >
-                <p className="text-sm font-semibold text-deep-teal">Plant Admin</p>
-                <p className="text-xs text-muted mt-0.5">
-                  Full control over bottling lines, OEM sub-brands, QC batches, and GST filings.
-                </p>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRole('sub_brand_owner')}
-                className={`text-left rounded-card border p-3.5 transition-colors cursor-pointer ${
-                  role === 'sub_brand_owner'
-                    ? 'border-deep-teal bg-light-aqua/40'
-                    : 'border-border-subtle bg-surface hover:bg-mist/60'
-                }`}
-              >
-                <p className="text-sm font-semibold text-deep-teal">Sub-Brand Owner</p>
-                <p className="text-xs text-muted mt-0.5">
-                  Focused view for sub-brand quotas, SKU batch tracking, and GST invoices.
-                </p>
-              </button>
-            </div>
+          <div className="rounded-card bg-mist p-3.5 text-xs text-deep-teal">
+            Company registration provisions your <span className="font-semibold">Plant Admin</span> account. Sub-brand owner accounts are created by a logged-in Plant Admin for sub-brands within your company.
           </div>
 
           {errorMsg && (
@@ -281,7 +282,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
 
           <button
             type="submit"
-            disabled={submitting || !currentUser}
+            disabled={submitting}
             className="w-full inline-flex items-center justify-center rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-8 py-3.5 text-sm font-semibold hover:opacity-95 transition-opacity disabled:opacity-50 cursor-pointer"
           >
             {submitting ? 'Provisioning plant workspace...' : 'Create Plant & Open Workspace'}

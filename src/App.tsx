@@ -1,23 +1,18 @@
-import { useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { auth } from './firebase';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegistrationPage } from './pages/RegistrationPage';
 import { WorkspacePage } from './pages/WorkspacePage';
-import {
-  loadUserAndCompany,
-  subscribeBatches,
-  subscribeInvoices,
-  subscribeSubBrands,
-} from './services/aquapulseData';
+import { fetchCurrentSession, logoutSession } from './services/authApi';
+import { fetchWorkspaceData } from './services/workspaceApi';
 import type {
   BatchStatus,
   Company,
   GstInvoice,
   InvoiceStatus,
+  PaymentRecord,
   ProductionBatch,
   SubBrand,
   UserProfile,
@@ -191,16 +186,18 @@ const INITIAL_DEMO_INVOICES: GstInvoice[] = [
 function AppRoutes() {
   const navigate = useNavigate();
   const [authReady, setAuthReady] = useState(false);
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
   const [subBrands, setSubBrands] = useState<SubBrand[]>([]);
   const [batches, setBatches] = useState<ProductionBatch[]>([]);
   const [invoices, setInvoices] = useState<GstInvoice[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
 
-  // Demo preview state when user isn't signed in yet
+  // Demo preview state when user isn't signed in yet (separate from MongoDB API state)
   const [demoMode, setDemoMode] = useState(false);
   const [demoProfile, setDemoProfile] = useState<UserProfile>(INITIAL_DEMO_PROFILE);
   const [demoCompany, setDemoCompany] = useState<Company>(INITIAL_DEMO_COMPANY);
@@ -209,46 +206,75 @@ function AppRoutes() {
   const [demoInvoices, setDemoInvoices] = useState<GstInvoice[]>(INITIAL_DEMO_INVOICES);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      setAuthReady(true);
-
-      if (!user) {
+    let active = true;
+    fetchCurrentSession()
+      .then((res) => {
+        if (!active) return;
+        setCurrentUser(res.user);
+        setProfile(res.user);
+        setCompany(res.company);
+      })
+      .catch(() => {
+        if (!active) return;
+        setCurrentUser(null);
         setProfile(null);
         setCompany(null);
-        setSubBrands([]);
-        setBatches([]);
-        setInvoices([]);
-        return;
-      }
-
-      setDemoMode(false);
-      setLoadingWorkspace(true);
-      try {
-        const res = await loadUserAndCompany(user.uid);
-        setProfile(res.profile);
-        setCompany(res.company);
-      } finally {
-        setLoadingWorkspace(false);
-      }
-    });
-    return unsub;
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const uid = currentUser?.uid;
   const companyId = company?.id;
 
+  const refreshWorkspace = useCallback(async () => {
+    if (!uid || !companyId) return;
+    setWorkspaceLoading(true);
+    setWorkspaceError(null);
+    try {
+      const data = await fetchWorkspaceData();
+      setSubBrands(data.subBrands);
+      setBatches(data.batches);
+      setInvoices(data.invoices);
+      setPayments(data.payments);
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof Error ? err.message : 'Unable to load workspace data from server.'
+      );
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }, [uid, companyId]);
+
   useEffect(() => {
     if (!authReady || !uid || !companyId) return;
-    const unsubBrands = subscribeSubBrands(companyId, uid, setSubBrands);
-    const unsubBatches = subscribeBatches(companyId, uid, setBatches);
-    const unsubInvoices = subscribeInvoices(companyId, uid, setInvoices);
-    return () => {
-      unsubBrands();
-      unsubBatches();
-      unsubInvoices();
-    };
-  }, [authReady, uid, companyId]);
+    void refreshWorkspace();
+  }, [authReady, uid, companyId, refreshWorkspace]);
+
+  const handleAuthSuccess = (user: UserProfile, comp: Company) => {
+    setDemoMode(false);
+    setWorkspaceError(null);
+    setCurrentUser(user);
+    setProfile(user);
+    setCompany(comp);
+  };
+
+  const handleLogout = async () => {
+    await logoutSession();
+    setCurrentUser(null);
+    setProfile(null);
+    setCompany(null);
+    setSubBrands([]);
+    setBatches([]);
+    setInvoices([]);
+    setPayments([]);
+    setWorkspaceError(null);
+    navigate('/');
+  };
 
   const enterDemo = () => {
     setDemoMode(true);
@@ -260,7 +286,7 @@ function AppRoutes() {
     navigate('/');
   };
 
-  if (!authReady || loadingWorkspace) {
+  if (!authReady) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-deep-teal via-deep-teal-dark to-vibrant-aqua flex items-center justify-center p-6">
         <div className="rounded-panel bg-surface/90 backdrop-blur-2xl px-8 py-6 text-center space-y-2 shadow-2xl">
@@ -283,7 +309,7 @@ function AppRoutes() {
               <Navigate to="/register" replace />
             )
           ) : (
-            <LoginPage onEnterDemo={enterDemo} />
+            <LoginPage onAuthSuccess={handleAuthSuccess} onEnterDemo={enterDemo} />
           )
         }
       />
@@ -302,13 +328,7 @@ function AppRoutes() {
           currentUser && company && profile ? (
             <Navigate to="/workspace" replace />
           ) : (
-            <RegistrationPage
-              currentUser={currentUser}
-              onRegistered={(newProfile, newCompany) => {
-                setProfile(newProfile);
-                setCompany(newCompany);
-              }}
-            />
+            <RegistrationPage onRegistered={handleAuthSuccess} />
           )
         }
       />
@@ -323,8 +343,12 @@ function AppRoutes() {
               subBrands={subBrands}
               batches={batches}
               invoices={invoices}
+              payments={payments}
+              loadingData={workspaceLoading}
+              loadError={workspaceError}
               isDemoMode={false}
-              onProfileChange={setProfile}
+              onRefreshWorkspace={refreshWorkspace}
+              onLogout={handleLogout}
               onCompanyChange={setCompany}
             />
           ) : demoMode ? (
@@ -335,6 +359,9 @@ function AppRoutes() {
               subBrands={demoSubBrands}
               batches={demoBatches}
               invoices={demoInvoices}
+              payments={[]}
+              loadingData={false}
+              loadError={null}
               isDemoMode
               onExitDemo={exitDemo}
               onDemoMutate={{

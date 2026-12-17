@@ -1,0 +1,268 @@
+import type {
+  BatchStatus,
+  Company,
+  GstInvoice,
+  InvoiceStatus,
+  PaymentMode,
+  PaymentRecord,
+  ProductType,
+  ProductionBatch,
+  ProductionUnit,
+  SubBrand,
+  SupplyType,
+  UserProfile,
+} from '../types/aquapulse';
+
+const JSON_HEADERS = {
+  'Content-Type': 'application/json',
+  'X-Requested-With': 'XMLHttpRequest',
+};
+
+interface ApiListResponse<T> {
+  ok: boolean;
+  items: T[];
+  error?: string;
+}
+
+interface ApiItemResponse<T> {
+  ok: boolean;
+  item: T;
+  error?: string;
+}
+
+async function parseJsonOrThrow<T extends { ok?: boolean; error?: string }>(res: Response): Promise<T> {
+  let payload: T;
+  try {
+    payload = (await res.json()) as T;
+  } catch {
+    throw new Error(`Server returned an unexpected response (${res.status}).`);
+  }
+  if (!res.ok || payload.ok === false) {
+    throw new Error(payload.error || `Request failed with status ${res.status}.`);
+  }
+  return payload;
+}
+
+export async function fetchWorkspaceData(): Promise<{
+  subBrands: SubBrand[];
+  batches: ProductionBatch[];
+  invoices: GstInvoice[];
+  payments: PaymentRecord[];
+}> {
+  const [sbRes, prodRes, invRes, payRes] = await Promise.all([
+    fetch('/api/sub-brands', { credentials: 'include' }),
+    fetch('/api/production-records', { credentials: 'include' }),
+    fetch('/api/invoices', { credentials: 'include' }),
+    fetch('/api/payments', { credentials: 'include' }),
+  ]);
+
+  const [sbData, prodData, invData, payData] = await Promise.all([
+    parseJsonOrThrow<ApiListResponse<SubBrand>>(sbRes),
+    parseJsonOrThrow<ApiListResponse<ProductionBatch>>(prodRes),
+    parseJsonOrThrow<ApiListResponse<GstInvoice>>(invRes),
+    parseJsonOrThrow<ApiListResponse<PaymentRecord>>(payRes),
+  ]);
+
+  return {
+    subBrands: sbData.items,
+    batches: prodData.items,
+    invoices: invData.items,
+    payments: payData.items,
+  };
+}
+
+export async function createSubBrandApi(data: {
+  brandName: string;
+  partnerContact: string;
+  gstin: string;
+  primarySku: string;
+  monthlyQuotaCases: number;
+  ratePerCase: number;
+}): Promise<SubBrand> {
+  const res = await fetch('/api/sub-brands', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<SubBrand>>(res);
+  return payload.item;
+}
+
+export async function toggleSubBrandStatusApi(
+  subBrandId: string,
+  status: 'active' | 'paused'
+): Promise<SubBrand> {
+  const res = await fetch(`/api/sub-brands/${encodeURIComponent(subBrandId)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ status }),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<SubBrand>>(res);
+  return payload.item;
+}
+
+export async function createSubBrandOwnerApi(data: {
+  subBrandId: string;
+  displayName: string;
+  email: string;
+  password: string;
+}): Promise<UserProfile> {
+  const res = await fetch('/api/auth/sub-brand-owners', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<{ ok: boolean; user: UserProfile; error?: string }>(res);
+  return payload.user;
+}
+
+export async function createProductionRecordApi(data: {
+  subBrandId: string;
+  batchCode: string;
+  productType: ProductType;
+  sku: string;
+  quantity: number;
+  unit: ProductionUnit;
+  unitPrice: number;
+  notes?: string;
+  tdsPpm: number;
+  phLevel: number;
+}): Promise<ProductionBatch> {
+  const res = await fetch('/api/production-records', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<ProductionBatch>>(res);
+  return payload.item;
+}
+
+export async function updateProductionStatusApi(
+  recordId: string,
+  status: BatchStatus
+): Promise<ProductionBatch> {
+  const res = await fetch(`/api/production-records/${encodeURIComponent(recordId)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ status }),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<ProductionBatch>>(res);
+  return payload.item;
+}
+
+export async function deleteProductionRecordApi(recordId: string): Promise<void> {
+  const res = await fetch(`/api/production-records/${encodeURIComponent(recordId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+  });
+  await parseJsonOrThrow<{ ok: boolean; error?: string }>(res);
+}
+
+export async function createGstInvoiceApi(data: {
+  subBrandId: string;
+  invoiceNumber: string;
+  buyerName: string;
+  buyerGstin: string;
+  supplyType: SupplyType;
+  sku: string;
+  cases: number;
+  ratePerCase: number;
+  status: InvoiceStatus;
+}): Promise<GstInvoice> {
+  const res = await fetch('/api/invoices', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<GstInvoice>>(res);
+  return payload.item;
+}
+
+export async function updateInvoiceStatusApi(
+  invoiceId: string,
+  status: InvoiceStatus
+): Promise<GstInvoice> {
+  const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ status }),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<GstInvoice>>(res);
+  return payload.item;
+}
+
+export async function deleteInvoiceApi(invoiceId: string): Promise<void> {
+  const res = await fetch(`/api/invoices/${encodeURIComponent(invoiceId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+  });
+  await parseJsonOrThrow<{ ok: boolean; error?: string }>(res);
+}
+
+export async function recordPaymentApi(data: {
+  productionRecordId?: string;
+  invoiceId?: string;
+  subBrandId?: string;
+  amount: number;
+  mode: PaymentMode;
+  referenceNumber: string;
+  razorpayPaymentId?: string;
+}): Promise<PaymentRecord> {
+  const res = await fetch('/api/payments', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<PaymentRecord>>(res);
+  return payload.item;
+}
+
+export async function reversePaymentApi(paymentId: string): Promise<PaymentRecord> {
+  const res = await fetch(`/api/payments/${encodeURIComponent(paymentId)}/reverse`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({}),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<PaymentRecord>>(res);
+  return payload.item;
+}
+
+export async function updateCompanyApi(data: {
+  name: string;
+  gstin: string;
+  state: string;
+  city: string;
+  bisLicense: string;
+  fssaiLicense: string;
+  plantCode: string;
+}): Promise<Company> {
+  const res = await fetch('/api/company', {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<{ ok: boolean; company: Company; error?: string }>(res);
+  return payload.company;
+}
+
+export async function seedCompanySampleApi(): Promise<void> {
+  const res = await fetch('/api/company/seed', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({}),
+  });
+  await parseJsonOrThrow<{ ok: boolean; error?: string }>(res);
+}
