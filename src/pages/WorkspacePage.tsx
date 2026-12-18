@@ -176,18 +176,27 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
   const [previewAsSubBrand, setPreviewAsSubBrand] = useState(false);
 
-  const isAccountAdmin = profile.role === 'admin' || profile.role === 'plant_admin';
+  const sessionRole = isDemoMode ? profile.role : (currentUser?.role ?? profile.role);
+  const isAccountAdmin = sessionRole === 'admin' || sessionRole === 'plant_admin';
   const isSubBrandView = isDemoMode
     ? profile.role === 'sub_brand_owner'
     : !isAccountAdmin || previewAsSubBrand;
   const canEdit = isDemoMode ? !isSubBrandView : isAccountAdmin && !isSubBrandView;
+
+  useEffect(() => {
+    if (!isDemoMode && !isAccountAdmin && previewAsSubBrand) {
+      setPreviewAsSubBrand(false);
+    }
+  }, [isDemoMode, isAccountAdmin, previewAsSubBrand]);
+
   const activeSubBrandId = useMemo(() => {
     if (!isSubBrandView) return null;
-    if (profile.subBrandId && subBrands.some((s) => s.id === profile.subBrandId)) {
-      return profile.subBrandId;
+    const ownerSubBrand = !isDemoMode && currentUser ? currentUser.subBrandId : profile.subBrandId;
+    if (ownerSubBrand && subBrands.some((s) => s.id === ownerSubBrand)) {
+      return ownerSubBrand;
     }
     return subBrands[0]?.id || null;
-  }, [isSubBrandView, profile.subBrandId, subBrands]);
+  }, [isSubBrandView, isDemoMode, currentUser, profile.subBrandId, subBrands]);
 
   const scopedBatches = useMemo(() => {
     if (!activeSubBrandId) return batches;
@@ -470,7 +479,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         </div>
 
         <div className="p-4 border-t border-border-subtle space-y-3">
-          {(isDemoMode || isAccountAdmin) && (
+          {(isDemoMode || (isAccountAdmin && currentUser?.role !== 'sub_brand_owner')) && (
             <div className="rounded-card bg-mist p-3 space-y-2">
               <p className="text-xs font-semibold text-deep-teal">Preview as sub-brand</p>
               <div className="grid grid-cols-2 gap-1 bg-surface p-1 rounded-md border border-border-subtle">
