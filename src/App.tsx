@@ -6,10 +6,15 @@ import { LoginPage } from './pages/LoginPage';
 import { RegistrationPage } from './pages/RegistrationPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { fetchCurrentSession, logoutSession } from './services/authApi';
-import { fetchAdminOpsData, fetchWorkspaceData } from './services/workspaceApi';
+import {
+  fetchAdminOpsData,
+  fetchDashboardApi,
+  fetchWorkspaceData,
+} from './services/workspaceApi';
 import type {
   BatchStatus,
   Company,
+  DashboardData,
   GstInvoice,
   InventoryItemRecord,
   InvoiceStatus,
@@ -202,6 +207,7 @@ function AppRoutes() {
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItemRecord[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementRecord[]>([]);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
 
   // Demo preview state when user isn't signed in yet (separate from MongoDB API state)
   const [demoMode, setDemoMode] = useState(false);
@@ -244,11 +250,12 @@ function AppRoutes() {
     setWorkspaceError(null);
     try {
       const isAdmin = userRole === 'admin' || userRole === 'plant_admin';
-      const [data, adminData] = await Promise.all([
+      const [data, adminData, dashData] = await Promise.all([
         fetchWorkspaceData(),
         isAdmin
           ? fetchAdminOpsData()
           : Promise.resolve({ purchases: [], inventoryItems: [], stockMovements: [] }),
+        fetchDashboardApi(),
       ]);
       setSubBrands(data.subBrands);
       setBatches(data.batches);
@@ -257,6 +264,7 @@ function AppRoutes() {
       setPurchases(adminData.purchases);
       setInventoryItems(adminData.inventoryItems);
       setStockMovements(adminData.stockMovements);
+      setDashboard(dashData);
     } catch (err) {
       setWorkspaceError(
         err instanceof Error ? err.message : 'Unable to load workspace data from server.'
@@ -291,6 +299,7 @@ function AppRoutes() {
     setPurchases([]);
     setInventoryItems([]);
     setStockMovements([]);
+    setDashboard(null);
     setWorkspaceError(null);
     navigate('/');
   };
@@ -366,6 +375,7 @@ function AppRoutes() {
               purchases={purchases}
               inventoryItems={inventoryItems}
               stockMovements={stockMovements}
+              dashboard={dashboard}
               loadingData={workspaceLoading}
               loadError={workspaceError}
               isDemoMode={false}

@@ -10,11 +10,13 @@ import { connectToMongo, getMongoStatus } from './server/db.ts';
 import { requireAuth, requireCsrf, requireRole } from './server/middleware/auth.ts';
 import authRouter from './server/routes/auth.ts';
 import companyRouter from './server/routes/company.ts';
+import dashboardRouter from './server/routes/dashboard.ts';
 import inventoryRouter from './server/routes/inventory.ts';
 import invoicesRouter from './server/routes/invoices.ts';
 import paymentsRouter from './server/routes/payments.ts';
 import productionRecordsRouter from './server/routes/productionRecords.ts';
 import purchasesRouter from './server/routes/purchases.ts';
+import reportsRouter from './server/routes/reports.ts';
 import subBrandsRouter from './server/routes/subBrands.ts';
 import {
   AuditLog,
@@ -50,6 +52,8 @@ async function startServer() {
   }
 
   app.use('/api/auth', authRouter);
+  app.use('/api/dashboard', dashboardRouter);
+  app.use('/api/reports', reportsRouter);
   app.use('/api/sub-brands', subBrandsRouter);
   app.use('/api/production-records', productionRecordsRouter);
   app.use('/api/invoices', invoicesRouter);

@@ -189,3 +189,125 @@ export interface StockMovementRecord {
   createdAt?: string;
   updatedAt?: string;
 }
+
+export interface DashboardUnitBreakdown {
+  unit: string;
+  quantity: number;
+  batches?: number;
+  value?: number;
+}
+
+export interface DashboardData {
+  scope: 'admin' | 'sub_brand_owner';
+  timezone: 'Asia/Kolkata';
+  cards: {
+    todayProduction: {
+      date: string;
+      byUnit: DashboardUnitBreakdown[];
+      batchCount: number;
+      totalValue: number;
+    };
+    productionValue: {
+      totalValue: number;
+      batches: number;
+      byUnit: DashboardUnitBreakdown[];
+    };
+    paymentsReceived: {
+      totalAmount: number;
+      count: number;
+    };
+    outstandingBalance: {
+      totalAmount: number;
+    };
+    purchaseSpend: {
+      totalSpend: number;
+      paidSpend: number;
+      balancePayable: number;
+      count: number;
+    } | null;
+    lowStockCount: number | null;
+  };
+  charts: {
+    productionTrend: Array<{
+      date: string;
+      totalValue: number;
+      batches: number;
+      bottles: number;
+      cans: number;
+      cases: number;
+    }>;
+    productWiseTotals: Array<{
+      label: string;
+      productType: string;
+      unit: string;
+      quantity: number;
+      totalAmount: number;
+      paidAmount: number;
+      balanceAmount: number;
+      batches: number;
+    }>;
+    subBrandComparison: Array<{
+      subBrandId: string;
+      name: string;
+      totalAmount: number;
+      paidAmount: number;
+      balanceAmount: number;
+      batches: number;
+      bottles: number;
+      cans: number;
+      cases: number;
+    }>;
+    paymentTrend: Array<{
+      date: string;
+      amount: number;
+      count: number;
+    }>;
+  };
+}
+
+export type ReportType = 'production' | 'payments' | 'purchases' | 'inventory' | 'statement';
+export type ReportPeriod = 'daily' | 'weekly' | 'monthly' | 'custom';
+export type ReportExportFormat = 'csv' | 'xlsx' | 'pdf';
+
+export interface ReportColumn {
+  key: string;
+  label: string;
+  format?: 'text' | 'currency' | 'number';
+  align?: 'left' | 'right';
+}
+
+export interface ReportPayload {
+  type: ReportType;
+  title: string;
+  companyName: string;
+  companyGstin: string;
+  timezone: 'Asia/Kolkata';
+  period: ReportPeriod;
+  startDateStr: string;
+  endDateStr: string;
+  subBrandId: string | null;
+  subBrandName: string | null;
+  filtersApplied: {
+    status?: string;
+    category?: string;
+    search?: string;
+    lowStockOnly?: boolean;
+  };
+  summary: Array<{
+    label: string;
+    value: string;
+    numericValue?: number;
+  }>;
+  quantitiesByUnit: Array<{ unit: string; quantity: number }>;
+  statementMeta?: {
+    subBrandId: string;
+    subBrandName: string;
+    openingBalance: number;
+    periodProductionValue: number;
+    periodPaymentsReceived: number;
+    closingBalance: number;
+  };
+  columns: ReportColumn[];
+  rows: Array<Record<string, string | number>>;
+}
+

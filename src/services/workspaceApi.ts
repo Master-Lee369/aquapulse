@@ -1,6 +1,7 @@
 import type {
   BatchStatus,
   Company,
+  DashboardData,
   GstInvoice,
   InventoryCategory,
   InventoryItemRecord,
@@ -15,6 +16,10 @@ import type {
   PurchasePaymentMode,
   PurchaseRecord,
   PurchaseStatus,
+  ReportExportFormat,
+  ReportPayload,
+  ReportPeriod,
+  ReportType,
   StockMovementRecord,
   StockMovementType,
   SubBrand,
@@ -446,4 +451,89 @@ export async function recordStockMovementApi(
   }>(res);
   return { item: payload.item, movement: payload.movement };
 }
+
+export async function fetchDashboardApi(subBrandId?: string | null): Promise<DashboardData> {
+  const qs = subBrandId ? `?subBrandId=${encodeURIComponent(subBrandId)}` : '';
+  const res = await fetch(`/api/dashboard${qs}`, { credentials: 'include' });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    scope: 'admin' | 'sub_brand_owner';
+    timezone: 'Asia/Kolkata';
+    cards: DashboardData['cards'];
+    charts: DashboardData['charts'];
+    error?: string;
+  }>(res);
+  return {
+    scope: payload.scope,
+    timezone: payload.timezone,
+    cards: payload.cards,
+    charts: payload.charts,
+  };
+}
+
+export interface ReportQueryParams {
+  type: ReportType;
+  period: ReportPeriod;
+  startDate?: string;
+  endDate?: string;
+  subBrandId?: string;
+  status?: string;
+  category?: string;
+  search?: string;
+  lowStockOnly?: boolean;
+}
+
+function buildReportSearchParams(params: ReportQueryParams): URLSearchParams {
+  const sp = new URLSearchParams();
+  sp.set('type', params.type);
+  sp.set('period', params.period);
+  if (params.period === 'custom') {
+    if (params.startDate) sp.set('startDate', params.startDate);
+    if (params.endDate) sp.set('endDate', params.endDate);
+  }
+  if (params.subBrandId) sp.set('subBrandId', params.subBrandId);
+  if (params.status && params.status !== 'all') sp.set('status', params.status);
+  if (params.category && params.category !== 'all') sp.set('category', params.category);
+  if (params.search?.trim()) sp.set('search', params.search.trim());
+  if (params.lowStockOnly) sp.set('lowStockOnly', 'true');
+  return sp;
+}
+
+export async function fetchReportApi(params: ReportQueryParams): Promise<ReportPayload> {
+  const sp = buildReportSearchParams(params);
+  const res = await fetch(`/api/reports?${sp.toString()}`, { credentials: 'include' });
+  const payload = await parseJsonOrThrow<{ ok: boolean; report: ReportPayload; error?: string }>(res);
+  return payload.report;
+}
+
+export async function downloadReportExportApi(
+  params: ReportQueryParams,
+  format: ReportExportFormat
+): Promise<void> {
+  const sp = buildReportSearchParams(params);
+  sp.set('format', format);
+  const res = await fetch(`/api/reports/export?${sp.toString()}`, { credentials: 'include' });
+  if (!res.ok) {
+    let message = `Export failed with status ${res.status}.`;
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json.error) message = json.error;
+    } catch {
+      // Keep status message
+    }
+    throw new Error(message);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  const cd = res.headers.get('content-disposition') || '';
+  const match = /filename="([^"]+)"/.exec(cd);
+  link.download = match ? match[1] : `AquaPulse_${params.type}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 

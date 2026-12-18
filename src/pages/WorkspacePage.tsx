@@ -1,16 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { AquaPulseLogo } from '../components/AquaPulseLogo';
+import { DashboardOverview } from '../components/workspace/DashboardOverview';
 import { InvoicePreviewModal } from '../components/workspace/InvoicePreviewModal';
+import { ReportsView } from '../components/workspace/ReportsView';
 import {
   AddBatchModal,
   AddInvoiceModal,
@@ -32,6 +25,7 @@ import {
   createSubBrandOwnerApi,
   deleteInvoiceApi,
   deleteProductionRecordApi,
+  fetchDashboardApi,
   receivePurchaseApi,
   recordPaymentApi,
   recordStockMovementApi,
@@ -47,6 +41,7 @@ import {
 import type {
   BatchStatus,
   Company,
+  DashboardData,
   GstInvoice,
   InventoryItemRecord,
   InvoiceStatus,
@@ -69,6 +64,7 @@ type NavTab =
   | 'invoices'
   | 'purchases'
   | 'inventory'
+  | 'reports'
   | 'settings';
 
 interface WorkspacePageProps {
@@ -82,6 +78,7 @@ interface WorkspacePageProps {
   purchases?: PurchaseRecord[];
   inventoryItems?: InventoryItemRecord[];
   stockMovements?: StockMovementRecord[];
+  dashboard?: DashboardData | null;
   loadingData?: boolean;
   loadError?: string | null;
   isDemoMode: boolean;
@@ -126,6 +123,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   purchases = [],
   inventoryItems = [],
   stockMovements = [],
+  dashboard = null,
   loadingData = false,
   loadError = null,
   isDemoMode,
@@ -206,34 +204,27 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     return subBrands.filter((s) => s.id === activeSubBrandId);
   }, [subBrands, activeSubBrandId]);
 
-  const metrics = useMemo(() => {
-    const activeInvoices = scopedInvoices.filter((i) => i.status !== 'cancelled');
-    const taxableTurnover = activeInvoices.reduce((acc, i) => acc + i.taxableValue, 0);
-    const totalGst = activeInvoices.reduce(
-      (acc, i) => acc + i.cgstAmount + i.sgstAmount + i.igstAmount,
-      0
-    );
-    const totalCases = scopedBatches.reduce((acc, b) => acc + b.casesProduced, 0);
-    const passedQc = scopedBatches.filter((b) => b.status !== 'qc_pending').length;
-    const qcRate = scopedBatches.length > 0 ? Math.round((passedQc / scopedBatches.length) * 100) : 0;
-    return { taxableTurnover, totalGst, totalCases, qcRate };
-  }, [scopedInvoices, scopedBatches]);
+  const [previewDashboard, setPreviewDashboard] = useState<DashboardData | null>(null);
 
-  const chartData = useMemo(() => {
-    return scopedSubBrands.map((sb) => {
-      const sbCases = scopedBatches
-        .filter((b) => b.subBrandId === sb.id)
-        .reduce((acc, b) => acc + b.casesProduced, 0);
-      const sbGst = scopedInvoices
-        .filter((i) => i.subBrandId === sb.id && i.status !== 'cancelled')
-        .reduce((acc, i) => acc + i.cgstAmount + i.sgstAmount + i.igstAmount, 0);
-      return {
-        name: sb.brandName,
-        cases: sbCases,
-        gstInr: Math.round(sbGst),
-      };
-    });
-  }, [scopedSubBrands, scopedBatches, scopedInvoices]);
+  useEffect(() => {
+    if (!previewAsSubBrand || !isAccountAdmin || isDemoMode || !activeSubBrandId) {
+      setPreviewDashboard(null);
+      return;
+    }
+    let active = true;
+    fetchDashboardApi(activeSubBrandId)
+      .then((d) => {
+        if (active) setPreviewDashboard(d);
+      })
+      .catch(() => {
+        if (active) setPreviewDashboard(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [previewAsSubBrand, isAccountAdmin, isDemoMode, activeSubBrandId]);
+
+  const effectiveDashboard = previewAsSubBrand && previewDashboard ? previewDashboard : dashboard;
 
   const filteredBatches = useMemo(() => {
     return scopedBatches.filter((b) => {
@@ -433,6 +424,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           { id: 'inventory' as NavTab, label: 'Inventory', icon: 'inventory_2' },
         ]
       : []),
+    { id: 'reports', label: 'Reports', icon: 'analytics' },
     ...(!isSubBrandView ? [{ id: 'settings' as NavTab, label: 'Plant Settings', icon: 'tune' }] : []),
   ];
 
@@ -782,112 +774,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
-                  <p className="text-xs font-medium text-muted">Taxable Turnover</p>
-                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
-                    {formatInr(metrics.taxableTurnover)}
-                  </p>
-                  <p className="text-xs text-muted">Active HSN {PACKAGED_WATER_HSN} dispatches</p>
-                </div>
-
-                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
-                  <p className="text-xs font-medium text-muted">GST Collected (18%)</p>
-                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
-                    {formatInr(metrics.totalGst)}
-                  </p>
-                  <p className="text-xs text-muted">CGST + SGST &amp; IGST breakup</p>
-                </div>
-
-                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
-                  <p className="text-xs font-medium text-muted">Cases Bottled</p>
-                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
-                    {formatNumber(metrics.totalCases)}
-                  </p>
-                  <p className="text-xs text-muted">Across {scopedBatches.length} logged runs</p>
-                </div>
-
-                <div className="rounded-card bg-surface border border-border-subtle p-5 space-y-1">
-                  <p className="text-xs font-medium text-muted">BIS QC Clearance</p>
-                  <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
-                    {metrics.qcRate}%
-                  </p>
-                  <p className="text-xs text-muted">Target TDS 50–100 ppm · pH 6.5–8.5</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-7 rounded-panel bg-surface border border-border-subtle p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <h2 className="font-headline text-base font-semibold text-deep-teal">
-                        Production Output by Sub-Brand
-                      </h2>
-                      <p className="text-xs text-muted">Cases bottled vs. GST accrued (INR)</p>
-                    </div>
-                  </div>
-                  {chartData.length > 0 ? (
-                    <div className="h-64 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#DBE4E3" />
-                          <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#5E7A7A' }} />
-                          <YAxis tick={{ fontSize: 12, fill: '#5E7A7A' }} />
-                          <Tooltip />
-                          <Bar dataKey="cases" name="Cases Produced" fill="#005453" radius={[6, 6, 0, 0]} />
-                          <Bar dataKey="gstInr" name="GST Accrued (INR)" fill="#16ABA9" radius={[6, 6, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  ) : (
-                    <div className="h-56 flex items-center justify-center text-sm text-muted border border-dashed border-border-subtle rounded-card">
-                      Log sub-brands and batches to visualize output by brand.
-                    </div>
-                  )}
-                </div>
-
-                <div className="lg:col-span-5 rounded-panel bg-surface border border-border-subtle p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-headline text-base font-semibold text-deep-teal">
-                      Recent Batches &amp; Lab Readings
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('production')}
-                      className="text-xs font-semibold text-deep-teal hover:underline cursor-pointer"
-                    >
-                      View all
-                    </button>
-                  </div>
-
-                  {scopedBatches.length > 0 ? (
-                    <div className="divide-y divide-border-subtle">
-                      {scopedBatches.slice(0, 4).map((b) => (
-                        <div key={b.id} className="py-3 flex items-center justify-between gap-4">
-                          <div className="min-w-0">
-                            <p className="font-mono text-xs font-semibold text-deep-teal">{b.batchCode}</p>
-                            <p className="text-xs text-muted truncate">
-                              {b.subBrandName} · {b.sku}
-                            </p>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <p className="font-mono tabular-nums text-xs font-medium text-on-surface">
-                              {formatNumber(b.casesProduced)} cases
-                            </p>
-                            <p className="font-mono text-[11px] text-muted">
-                              TDS {b.tdsPpm} ppm · pH {b.phLevel}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted py-12 text-center">No batches logged yet.</p>
-                  )}
-                </div>
-              </div>
-            </div>
+            <DashboardOverview
+              dashboard={effectiveDashboard}
+              loading={loadingData}
+              error={loadError}
+              onRetry={onRefreshWorkspace}
+              scopedBatches={scopedBatches}
+              onViewProduction={() => setActiveTab('production')}
+              onViewInventory={canEdit ? () => setActiveTab('inventory') : undefined}
+              showAdminOpsCards={canEdit}
+              isDemoMode={isDemoMode}
+            />
           )}
 
           {/* PRODUCTION & QC TAB */}
@@ -1800,6 +1697,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 </>
               )}
             </div>
+          )}
+
+          {/* REPORTS TAB */}
+          {activeTab === 'reports' && (
+            <ReportsView
+              isAccountAdmin={isAccountAdmin}
+              isSubBrandView={isSubBrandView}
+              ownerSubBrandId={activeSubBrandId || profile.subBrandId || null}
+              subBrands={scopedSubBrands}
+              isDemoMode={isDemoMode}
+            />
           )}
 
           {/* SETTINGS TAB */}
