@@ -75,9 +75,211 @@
   animation: floatReverse 18s ease-in-out infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .bubble-float-1,
-  .bubble-float-2 {
-    animation: none !important;
+html {
+  scroll-behavior: smooth;
+}
+
+@keyframes heroGradientShift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
   }
 }
+
+@keyframes waterBubbleRise {
+  0% {
+    transform: translate3d(0, 12vh, 0) scale(0.88);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(var(--drift-x, 18px), -40vh, 0) scale(1);
+    opacity: 0.65;
+  }
+  88% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(calc(var(--drift-x, 18px) * -0.5), -96vh, 0) scale(1.08);
+    opacity: 0;
+  }
+}
+
+@keyframes dropletFall {
+  0% {
+    transform: translate3d(0, -140px, 0) scaleY(0.85);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  74% {
+    transform: translate3d(0, 0, 0) scaleY(1.18);
+    opacity: 0.85;
+  }
+  80%, 100% {
+    transform: translate3d(0, 6px, 0) scaleY(0.35);
+    opacity: 0;
+  }
+}
+
+@keyframes rippleExpand {
+  0%, 68% {
+    transform: translate(-50%, -50%) scale(0.16);
+    opacity: 0;
+  }
+  74% {
+    transform: translate(-50%, -50%) scale(0.24);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.55);
+    opacity: 0;
+  }
+}
+
+.hero-gradient-bg {
+  background: linear-gradient(125deg, #003736 0%, #005453 32%, #0c7e7d 64%, #16aba9 100%);
+  background-size: 200% 200%;
+  animation: heroGradientShift 18s ease-in-out infinite;
+}
+
+.glass-bubble {
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.58) 0%, rgba(198, 236, 235, 0.16) 42%, rgba(22, 171, 169, 0.08) 70%, rgba(255, 255, 255, 0.22) 100%);
+  border: 1px solid rgba(198, 236, 235, 0.34);
+  box-shadow: inset 0 -6px 14px rgba(0, 84, 83, 0.22), 0 8px 24px rgba(0, 55, 54, 0.18);
+  animation: waterBubbleRise var(--bubble-duration, 16s) ease-in-out var(--bubble-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.bubble-pos-1 { left: 8%; bottom: -8%; width: 72px; height: 72px; --bubble-duration: 19s; --bubble-delay: 0s; --drift-x: 24px; }
+.bubble-pos-2 { left: 22%; bottom: -12%; width: 34px; height: 34px; --bubble-duration: 14s; --bubble-delay: 2.4s; --drift-x: -18px; }
+.bubble-pos-3 { left: 41%; bottom: -10%; width: 52px; height: 52px; --bubble-duration: 21s; --bubble-delay: 5s; --drift-x: 22px; }
+.bubble-pos-4 { left: 58%; bottom: -14%; width: 92px; height: 92px; --bubble-duration: 24s; --bubble-delay: 1.5s; --drift-x: -26px; }
+.bubble-pos-5 { left: 74%; bottom: -9%; width: 42px; height: 42px; --bubble-duration: 16s; --bubble-delay: 6.5s; --drift-x: 16px; }
+.bubble-pos-6 { left: 88%; bottom: -12%; width: 64px; height: 64px; --bubble-duration: 20s; --bubble-delay: 3.8s; --drift-x: -20px; }
+.bubble-pos-7 { left: 32%; bottom: -6%; width: 22px; height: 22px; --bubble-duration: 13s; --bubble-delay: 8.2s; --drift-x: 14px; }
+
+.water-droplet {
+  background: linear-gradient(180deg, rgba(198, 236, 235, 0.05) 0%, rgba(198, 236, 235, 0.75) 70%, rgba(255, 255, 255, 0.95) 100%);
+  border-radius: 9999px / 65% 65% 35% 35%;
+  animation: dropletFall var(--drop-duration, 4.8s) cubic-bezier(0.55, 0.06, 0.68, 0.19) var(--drop-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.water-ripple-ring {
+  border: 1px solid rgba(198, 236, 235, 0.58);
+  border-radius: 9999px;
+  animation: rippleExpand var(--drop-duration, 4.8s) cubic-bezier(0.16, 1, 0.3, 1) var(--drop-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.droplet-pos-1 { left: 16%; --drop-duration: 4.8s; --drop-delay: 0s; }
+.droplet-pos-2 { left: 36%; --drop-duration: 5.4s; --drop-delay: 1.6s; }
+.droplet-pos-3 { left: 54%; --drop-duration: 4.4s; --drop-delay: 2.9s; }
+.droplet-pos-4 { left: 72%; --drop-duration: 5.8s; --drop-delay: 0.9s; }
+.droplet-pos-5 { left: 86%; --drop-duration: 5.1s; --drop-delay: 3.7s; }
+
+@keyframes ctaRipplePulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.75);
+    opacity: 0;
+  }
+}
+
+@keyframes footerWaterDrift {
+  0%, 100% {
+    transform: translate3d(-4%, 0, 0) scale(1);
+    opacity: 0.24;
+  }
+  50% {
+    transform: translate3d(4%, -12px, 0) scale(1.06);
+    opacity: 0.36;
+  }
+}
+
+@keyframes waterLineFlow {
+  0% {
+    transform: translateY(-100%);
+    opacity: 0;
+  }
+  20%, 80% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(220%);
+    opacity: 0;
+  }
+}
+
+.cta-ripple-ring {
+  border: 1.5px solid rgba(198, 236, 235, 0.38);
+  border-radius: 9999px;
+  animation: ctaRipplePulse 7.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.cta-ripple-delay-1 { animation-delay: 0s; }
+.cta-ripple-delay-2 { animation-delay: 2.5s; }
+.cta-ripple-delay-3 { animation-delay: 5s; }
+
+.footer-water-layer-1 {
+  animation: footerWaterDrift 20s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.footer-water-layer-2 {
+  animation: footerWaterDrift 26s ease-in-out -8s infinite reverse;
+  will-change: transform, opacity;
+}
+
+.water-line-glint {
+  animation: waterLineFlow 3.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .bubble-float-1,
+  .bubble-float-2,
+  .hero-gradient-bg,
+  .glass-bubble,
+  .water-droplet,
+  .water-ripple-ring,
+  .cta-ripple-ring,
+  .footer-water-layer-1,
+  .footer-water-layer-2,
+  .water-line-glint {
+    animation: none !important;
+  }
+  .water-droplet,
+  .water-ripple-ring,
+  .water-line-glint {
+    opacity: 0 !important;
+  }
+  .glass-bubble {
+    opacity: 0.35 !important;
+    transform: none !important;
+  }
+  .cta-ripple-ring {
+    opacity: 0.2 !important;
+  }
+  .footer-water-layer-1,
+  .footer-water-layer-2 {
+    opacity: 0.22 !important;
+    transform: none !important;
+  }
+}
+
