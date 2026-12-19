@@ -635,3 +635,106 @@ export async function fetchAuditLogsApi(params?: {
   }>(res);
   return { items: payload.items, users: payload.users };
 }
+
+export interface RazorpayConfigStatus {
+  configured: boolean;
+  keyId?: string;
+  testMode: boolean;
+  message?: string;
+}
+
+export interface RazorpayOrderPayload {
+  configured: boolean;
+  testMode: boolean;
+  keyId: string;
+  orderId: string;
+  amountPaise: number;
+  amountInr: number;
+  currency: string;
+  companyName: string;
+  batchCode: string;
+  subBrandName: string;
+  prefill: {
+    name: string;
+    email: string;
+  };
+  item: PaymentRecord | null;
+}
+
+export async function fetchRazorpayConfigApi(): Promise<RazorpayConfigStatus> {
+  const res = await fetch('/api/payments/razorpay/config', {
+    credentials: 'include',
+  });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    configured: boolean;
+    keyId?: string;
+    testMode: boolean;
+    message?: string;
+    error?: string;
+  }>(res);
+  return {
+    configured: Boolean(payload.configured),
+    keyId: payload.keyId,
+    testMode: Boolean(payload.testMode),
+    message: payload.message,
+  };
+}
+
+export async function createRazorpayOrderApi(
+  productionRecordId: string,
+  amount?: number
+): Promise<RazorpayOrderPayload> {
+  const res = await fetch('/api/payments/razorpay/order', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(
+      typeof amount === 'number' && Number.isFinite(amount)
+        ? { productionRecordId, amount }
+        : { productionRecordId }
+    ),
+  });
+  return parseJsonOrThrow<RazorpayOrderPayload & { ok: boolean; error?: string }>(res);
+}
+
+export async function verifyRazorpayPaymentApi(data: {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}): Promise<{
+  item: PaymentRecord;
+  productionRecord: ProductionBatch | null;
+  idempotent: boolean;
+  message: string;
+}> {
+  const res = await fetch('/api/payments/razorpay/verify', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  return parseJsonOrThrow<{
+    ok: boolean;
+    item: PaymentRecord;
+    productionRecord: ProductionBatch | null;
+    idempotent: boolean;
+    message: string;
+    error?: string;
+  }>(res);
+}
+
+export async function markRazorpayPaymentFailedApi(data: {
+  razorpay_order_id: string;
+  reason?: string;
+}): Promise<PaymentRecord> {
+  const res = await fetch('/api/payments/razorpay/fail', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(data),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<PaymentRecord>>(res);
+  return payload.item;
+}
+

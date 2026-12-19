@@ -15,6 +15,14 @@ const FORBIDDEN_KEYS = new Set([
   'authorization',
   'csrf',
   'rawbody',
+  'razorpay_key_secret',
+  'razorpaykeysecret',
+  'razorpay_webhook_secret',
+  'razorpaywebhooksecret',
+  'razorpay_signature',
+  'razorpaysignature',
+  'x-razorpay-signature',
+  'signature',
 ]);
 
 export function extractClientIp(req: Request): string {

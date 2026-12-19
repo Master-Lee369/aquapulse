@@ -1,4 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  createRazorpayOrderApi,
+  fetchRazorpayConfigApi,
+  markRazorpayPaymentFailedApi,
+  verifyRazorpayPaymentApi,
+  type RazorpayConfigStatus,
+} from '../../services/workspaceApi';
 import type {
   InventoryCategory,
   InventoryItemRecord,
@@ -1658,4 +1665,309 @@ export const StockMovementModal: React.FC<StockMovementModalProps> = ({
     </ModalBackdrop>
   );
 };
+
+interface RazorpayCheckoutInstance {
+  open: () => void;
+  on: (event: string, handler: (response: { error?: { description?: string } }) => void) => void;
+}
+
+interface RazorpayWindow extends Window {
+  Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckoutInstance;
+}
+
+function loadRazorpayCheckoutScript(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Browser window unavailable.'));
+  }
+  const win = window as RazorpayWindow;
+  if (typeof win.Razorpay === 'function') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener(
+        'error',
+        () => reject(new Error('Unable to load Razorpay Checkout script.')),
+        { once: true }
+      );
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('Unable to load Razorpay Checkout script.'));
+    document.head.appendChild(script);
+  });
+}
+
+interface PayNowModalProps {
+  batch: ProductionBatch;
+  onClose: () => void;
+  onSuccess: (message: string) => Promise<void> | void;
+  onFailure: (message: string) => Promise<void> | void;
+}
+
+export const PayNowModal: React.FC<PayNowModalProps> = ({
+  batch,
+  onClose,
+  onSuccess,
+  onFailure,
+}) => {
+  const remaining = Math.max(
+    0,
+    Number(batch.balanceAmount ?? (batch.totalAmount ?? 0) - (batch.paidAmount ?? 0))
+  );
+  const [amount, setAmount] = useState(remaining > 0 ? String(remaining) : '');
+  const [configLoading, setConfigLoading] = useState(true);
+  const [config, setConfig] = useState<RazorpayConfigStatus | null>(null);
+  const [processing, setProcessing] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setConfigLoading(true);
+    fetchRazorpayConfigApi()
+      .then((res) => {
+        if (active) setConfig(res);
+      })
+      .catch(() => {
+        if (active) {
+          setConfig({
+            configured: false,
+            testMode: false,
+            message: 'Online payment is not configured',
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setConfigLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handlePayNow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusError(null);
+    const parsedAmount = Math.round(Number(amount) * 100) / 100;
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 1) {
+      setStatusError('Minimum online payment is ₹1.');
+      return;
+    }
+    if (parsedAmount > remaining) {
+      setStatusError(`Amount cannot exceed remaining balance (${formatInr(remaining)}).`);
+      return;
+    }
+
+    setProcessing(true);
+    let activeOrderId = '';
+    let settled = false;
+
+    try {
+      const [order] = await Promise.all([
+        createRazorpayOrderApi(batch.id, parsedAmount),
+        loadRazorpayCheckoutScript(),
+      ]);
+      activeOrderId = order.orderId;
+
+      const win = window as RazorpayWindow;
+      if (typeof win.Razorpay !== 'function') {
+        throw new Error('Razorpay Checkout failed to initialize.');
+      }
+
+      const rzp = new win.Razorpay({
+        key: order.keyId,
+        amount: order.amountPaise,
+        currency: order.currency,
+        name: order.companyName,
+        description: `Batch ${order.batchCode} (${order.subBrandName})`,
+        order_id: order.orderId,
+        prefill: order.prefill,
+        theme: { color: '#0A5C66' },
+        handler: async (resp: {
+          razorpay_order_id?: string;
+          razorpay_payment_id?: string;
+          razorpay_signature?: string;
+        }) => {
+          settled = true;
+          try {
+            const verification = await verifyRazorpayPaymentApi({
+              razorpay_order_id: resp.razorpay_order_id || order.orderId,
+              razorpay_payment_id: resp.razorpay_payment_id || '',
+              razorpay_signature: resp.razorpay_signature || '',
+            });
+            await onSuccess(verification.message || 'Payment successful');
+            onClose();
+          } catch (err) {
+            const msg =
+              err instanceof Error
+                ? `Payment failed: ${err.message}`
+                : 'Payment failed: unable to verify signature.';
+            setStatusError(msg);
+            setProcessing(false);
+            await onFailure('Payment failed');
+          }
+        },
+        modal: {
+          ondismiss: async () => {
+            if (settled) return;
+            settled = true;
+            try {
+              await markRazorpayPaymentFailedApi({
+                razorpay_order_id: activeOrderId,
+                reason: 'Checkout closed before payment completion',
+              });
+            } catch {
+              // Ignore secondary failure notice
+            }
+            setStatusError('Payment failed: checkout cancelled before completion.');
+            setProcessing(false);
+            await onFailure('Payment failed');
+          },
+        },
+      });
+
+      rzp.on('payment.failed', async (event) => {
+        if (settled) return;
+        settled = true;
+        const reason = event?.error?.description || 'Razorpay reported payment failure';
+        try {
+          await markRazorpayPaymentFailedApi({
+            razorpay_order_id: activeOrderId,
+            reason,
+          });
+        } catch {
+          // Ignore secondary failure notice
+        }
+        setStatusError(`Payment failed: ${reason}`);
+        setProcessing(false);
+        await onFailure('Payment failed');
+      });
+
+      rzp.open();
+    } catch (err) {
+      if (activeOrderId && !settled) {
+        try {
+          await markRazorpayPaymentFailedApi({
+            razorpay_order_id: activeOrderId,
+            reason: err instanceof Error ? err.message : 'Checkout launch failed',
+          });
+        } catch {
+          // Ignore
+        }
+      }
+      setStatusError(err instanceof Error ? err.message : 'Unable to start Razorpay Checkout.');
+      setProcessing(false);
+    }
+  };
+
+  return (
+    <ModalBackdrop title={`Pay Now · ${batch.batchCode}`} onClose={onClose}>
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-muted">Online Razorpay Checkout</span>
+          <span className="inline-flex items-center rounded-md bg-warning/15 text-warning px-2.5 py-0.5 text-[11px] font-semibold">
+            {config?.configured && !config.testMode ? 'Live Mode' : 'Test Mode'}
+          </span>
+        </div>
+
+        <div className="rounded-card bg-mist p-3.5 space-y-1 text-xs">
+          <div className="flex justify-between text-muted">
+            <span>Sub-Brand</span>
+            <span className="font-semibold text-deep-teal">{batch.subBrandName}</span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Production Total</span>
+            <span className="font-mono tabular-nums text-on-surface">
+              {formatInr(batch.totalAmount ?? 0)}
+            </span>
+          </div>
+          <div className="flex justify-between text-muted">
+            <span>Paid So Far</span>
+            <span className="font-mono tabular-nums text-success">
+              {formatInr(batch.paidAmount ?? 0)}
+            </span>
+          </div>
+          <div className="flex justify-between border-t border-border-subtle pt-1 font-semibold text-deep-teal">
+            <span>Remaining Balance</span>
+            <span className="font-mono tabular-nums">{formatInr(remaining)}</span>
+          </div>
+        </div>
+
+        {configLoading ? (
+          <div className="p-4 text-center text-xs text-muted">
+            Checking online payment configuration...
+          </div>
+        ) : !config?.configured ? (
+          <div className="space-y-4">
+            <div
+              className="rounded-card bg-warning/10 border border-warning/30 px-4 py-3 text-xs font-medium text-deep-teal"
+              role="status"
+            >
+              Online payment is not configured
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={(e) => void handlePayNow(e)} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-deep-teal mb-1">
+                Amount to Pay (₹1 – {formatInr(remaining)})
+              </label>
+              <input
+                type="number"
+                required
+                min={1}
+                max={remaining}
+                step="0.01"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="w-full rounded-md border border-border-strong px-3 py-2 font-mono text-sm focus:border-deep-teal focus:outline-none"
+              />
+            </div>
+
+            {statusError && (
+              <p className="text-xs text-error" role="alert">
+                {statusError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={processing}
+                className="rounded-full border border-border-strong px-5 py-2 text-xs font-semibold text-deep-teal hover:bg-mist disabled:opacity-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={processing || remaining < 1}
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                {processing ? 'Processing...' : 'Pay now'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </ModalBackdrop>
+  );
+};
+
 

@@ -12,6 +12,7 @@ import {
   AddSubBrandModal,
   AssignSubBrandOwnerModal,
   InventoryItemModal,
+  PayNowModal,
   PurchaseModal,
   ReceivePurchaseModal,
   RecordPaymentModal,
@@ -168,6 +169,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   const [showAddBatch, setShowAddBatch] = useState(false);
   const [showAddInvoice, setShowAddInvoice] = useState(false);
   const [paymentBatch, setPaymentBatch] = useState<ProductionBatch | null>(null);
+  const [payNowBatch, setPayNowBatch] = useState<ProductionBatch | null>(null);
+  const [checkoutNotice, setCheckoutNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [ownerSubBrandId, setOwnerSubBrandId] = useState<string | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<GstInvoice | null>(null);
   const [showPurchaseModal, setShowPurchaseModal] = useState(false);
@@ -197,6 +200,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     ? profile.role === 'sub_brand_owner'
     : !isAccountAdmin || previewAsSubBrand;
   const canEdit = isDemoMode ? !isSubBrandView : isAccountAdmin && !isSubBrandView;
+  const isOwnerSession = !isDemoMode && currentUser?.role === 'sub_brand_owner';
 
   useEffect(() => {
     if (!isDemoMode && !isAccountAdmin && previewAsSubBrand) {
@@ -880,6 +884,26 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             </div>
           )}
 
+          {checkoutNotice && (
+            <div
+              className={`rounded-card border px-5 py-3 flex items-center justify-between gap-4 text-xs font-medium ${
+                checkoutNotice.kind === 'success'
+                  ? 'bg-success/10 border-success/30 text-success'
+                  : 'bg-error/10 border-error/30 text-error'
+              }`}
+              role="status"
+            >
+              <span>{checkoutNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setCheckoutNotice(null)}
+                className="font-semibold underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {loadingData && subBrands.length === 0 && batches.length === 0 && invoices.length === 0 && (
             <div className="rounded-panel bg-surface border border-border-subtle p-8 text-center text-sm text-muted">
               Loading bottling plant records from MongoDB Atlas...
@@ -984,7 +1008,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                         <th className="py-3 px-4 font-medium text-right">Balance</th>
                         <th className="py-3 px-4 font-medium text-right">TDS / pH</th>
                         <th className="py-3 px-4 font-medium">QC State</th>
-                        {canEdit && <th className="py-3 px-4 font-medium text-right">Actions</th>}
+                        {(canEdit || isOwnerSession) && (
+                          <th className="py-3 px-4 font-medium text-right">Actions</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-subtle text-sm">
@@ -1046,9 +1072,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                                 </span>
                               </span>
                             </td>
-                            {canEdit && (
+                            {(canEdit || isOwnerSession) && (
                               <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                                {!isDemoMode && totalAmt > 0 && balanceAmt > 0 && (
+                                {isOwnerSession && totalAmt > 0 && balanceAmt > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCheckoutNotice(null);
+                                      setPayNowBatch(b);
+                                    }}
+                                    className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-3.5 py-1 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                                  >
+                                    Pay now
+                                  </button>
+                                )}
+                                {canEdit && !isDemoMode && totalAmt > 0 && balanceAmt > 0 && (
                                   <button
                                     type="button"
                                     onClick={() => setPaymentBatch(b)}
@@ -1057,7 +1095,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                                     Record Payment
                                   </button>
                                 )}
-                                {b.status === 'qc_pending' && (
+                                {canEdit && b.status === 'qc_pending' && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1070,7 +1108,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                                     Approve QC
                                   </button>
                                 )}
-                                {b.status === 'approved' && (
+                                {canEdit && b.status === 'approved' && (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1083,17 +1121,19 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                                     Dispatch
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    isDemoMode && onDemoMutate
-                                      ? onDemoMutate.deleteBatch(b.id)
-                                      : void runMutation(() => deleteProductionRecordApi(b.id))
-                                  }
-                                  className="text-xs font-medium text-error hover:underline cursor-pointer"
-                                >
-                                  Delete
-                                </button>
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      isDemoMode && onDemoMutate
+                                        ? onDemoMutate.deleteBatch(b.id)
+                                        : void runMutation(() => deleteProductionRecordApi(b.id))
+                                    }
+                                    className="text-xs font-medium text-error hover:underline cursor-pointer"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
                               </td>
                             )}
                           </tr>
@@ -1143,7 +1183,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                               {formatInr(p.amount)}
                             </td>
                             <td className="py-2.5 px-4 capitalize font-semibold">
-                              <span className={p.status === 'cleared' ? 'text-success' : 'text-error'}>
+                              <span
+                                className={
+                                  p.status === 'cleared'
+                                    ? 'text-success'
+                                    : p.status === 'pending'
+                                    ? 'text-warning'
+                                    : 'text-error'
+                                }
+                              >
                                 {p.status}
                               </span>
                             </td>
@@ -2043,6 +2091,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           onClose={() => setPaymentBatch(null)}
           onSubmit={async (data) => {
             await recordPaymentApi(data);
+            await onRefreshWorkspace?.();
+          }}
+        />
+      )}
+
+      {payNowBatch && isOwnerSession && (
+        <PayNowModal
+          batch={payNowBatch}
+          onClose={() => setPayNowBatch(null)}
+          onSuccess={async (message) => {
+            setCheckoutNotice({ kind: 'success', text: message });
+            await onRefreshWorkspace?.();
+          }}
+          onFailure={async (message) => {
+            setCheckoutNotice({ kind: 'error', text: message });
             await onRefreshWorkspace?.();
           }}
         />

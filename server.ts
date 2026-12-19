@@ -18,6 +18,7 @@ import notificationsRouter from './server/routes/notifications.ts';
 import paymentsRouter from './server/routes/payments.ts';
 import productionRecordsRouter from './server/routes/productionRecords.ts';
 import purchasesRouter from './server/routes/purchases.ts';
+import razorpayRouter from './server/routes/razorpay.ts';
 import reportsRouter from './server/routes/reports.ts';
 import subBrandsRouter from './server/routes/subBrands.ts';
 import {
@@ -43,7 +44,14 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
 
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
   app.use(cookieParser());
 
   // Attempt MongoDB Atlas connection on server startup (server-only)
@@ -59,6 +67,7 @@ async function startServer() {
   app.use('/api/sub-brands', subBrandsRouter);
   app.use('/api/production-records', productionRecordsRouter);
   app.use('/api/invoices', invoicesRouter);
+  app.use('/api/payments/razorpay', razorpayRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api/purchases', purchasesRouter);
   app.use('/api/inventory', inventoryRouter);
