@@ -12,6 +12,7 @@ export interface IInventoryItem extends Document {
   unit: InventoryUnit;
   quantityOnHand: number;
   reorderLevel: number;
+  lowStockAlertActive: boolean;
   unitCost: number;
   createdAt: Date;
   updatedAt: Date;
@@ -68,6 +69,11 @@ const inventoryItemSchema = new Schema<IInventoryItem>(
       required: true,
       min: 0,
       default: 0,
+    },
+    lowStockAlertActive: {
+      type: Boolean,
+      required: true,
+      default: false,
     },
     unitCost: {
       type: Number,

@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 import { connectToMongo } from '../db.ts';
 import { requireAuth, requireCsrf, requireRole } from '../middleware/auth.ts';
 import { InventoryItem, StockMovement, SubBrand } from '../models/index.ts';
+import { extractClientIp, recordAuditLog } from '../utils/audit.ts';
+import { handleLowStockCrossing } from '../utils/notifications.ts';
 
 const router = Router();
 
@@ -142,6 +144,31 @@ router.post('/', requireCsrf, async (req: Request, res: Response) => {
           );
         }
 
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: item.subBrandId ?? null,
+            actorId: performedBy,
+            actorRole: req.auth!.role,
+            action: 'inventory.created',
+            resourceType: 'InventoryItem',
+            resourceId: String(item._id),
+            summary: `Created inventory item ${item.name} (${item.skuCode}) with stock ${item.quantityOnHand} ${item.unit}`,
+            oldValues: null,
+            newValues: {
+              skuCode: item.skuCode,
+              name: item.name,
+              category: item.category,
+              unit: item.unit,
+              quantityOnHand: item.quantityOnHand,
+              reorderLevel: item.reorderLevel,
+              unitCost: item.unitCost,
+            },
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
+
         createdItem = item.toJSON();
       });
     } finally {
@@ -174,6 +201,16 @@ router.patch('/:id', requireCsrf, async (req: Request, res: Response) => {
     if (!item) {
       return res.status(404).json({ ok: false, error: 'Inventory item not found.' });
     }
+
+    const oldSnapshot = {
+      name: item.name,
+      skuCode: item.skuCode,
+      category: item.category,
+      unit: item.unit,
+      reorderLevel: item.reorderLevel,
+      unitCost: item.unitCost,
+      quantityOnHand: item.quantityOnHand,
+    };
 
     const body = (req.body || {}) as Record<string, unknown>;
     if (typeof body.name === 'string') item.name = body.name.trim();
@@ -208,7 +245,31 @@ router.patch('/:id', requireCsrf, async (req: Request, res: Response) => {
       }
     }
 
+    await handleLowStockCrossing(item);
     await item.save();
+
+    await recordAuditLog({
+      companyId,
+      subBrandId: item.subBrandId ?? null,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'inventory.updated',
+      resourceType: 'InventoryItem',
+      resourceId: String(item._id),
+      summary: `Updated inventory item ${item.name} (${item.skuCode})`,
+      oldValues: oldSnapshot,
+      newValues: {
+        name: item.name,
+        skuCode: item.skuCode,
+        category: item.category,
+        unit: item.unit,
+        reorderLevel: item.reorderLevel,
+        unitCost: item.unitCost,
+        quantityOnHand: item.quantityOnHand,
+      },
+      ipAddress: extractClientIp(req),
+    });
+
     return res.status(200).json({ ok: true, item: item.toJSON() });
   } catch (err) {
     return res.status(400).json({
@@ -256,10 +317,9 @@ router.post('/:id/movements', requireCsrf, async (req: Request, res: Response) =
           throw new InventoryHttpError(404, 'Inventory item not found.');
         }
 
+        const prevQty = Number(item.quantityOnHand);
         const isDeduction = movementType === 'out' || movementType === 'dispatch';
-        const nextQty = isDeduction
-          ? Number(item.quantityOnHand) - quantity
-          : Number(item.quantityOnHand) + quantity;
+        const nextQty = isDeduction ? prevQty - quantity : prevQty + quantity;
 
         if (nextQty < 0) {
           throw new InventoryHttpError(
@@ -269,6 +329,7 @@ router.post('/:id/movements', requireCsrf, async (req: Request, res: Response) =
         }
 
         item.quantityOnHand = nextQty;
+        await handleLowStockCrossing(item, session);
         await item.save({ session });
 
         const [movement] = await StockMovement.create(
@@ -284,6 +345,23 @@ router.post('/:id/movements', requireCsrf, async (req: Request, res: Response) =
             },
           ],
           { session }
+        );
+
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: item.subBrandId ?? null,
+            actorId: performedBy,
+            actorRole: req.auth!.role,
+            action: 'inventory.stock_changed',
+            resourceType: 'InventoryItem',
+            resourceId: String(item._id),
+            summary: `${item.name} stock ${movementType}: ${prevQty} → ${nextQty} ${item.unit} (${reason})`,
+            oldValues: { quantityOnHand: prevQty },
+            newValues: { quantityOnHand: nextQty, movementType, quantity, reason },
+            ipAddress: extractClientIp(req),
+          },
+          session
         );
 
         updatedItem = item.toJSON();

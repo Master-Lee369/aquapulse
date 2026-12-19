@@ -11,6 +11,7 @@ export {
   Notification,
   type INotification,
   type NotificationSeverity,
+  type NotificationType,
 } from './Notification.ts';
 export { Payment, type IPayment, type PaymentMode, type PaymentStatus } from './Payment.ts';
 export {

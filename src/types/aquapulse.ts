@@ -311,3 +311,45 @@ export interface ReportPayload {
   rows: Array<Record<string, string | number>>;
 }
 
+export type NotificationType = 'payment_reminder' | 'low_stock' | 'payment_received';
+export type NotificationSeverity = 'info' | 'warning' | 'error' | 'success';
+
+export interface NotificationRecord {
+  id: string;
+  companyId: string;
+  subBrandId?: string | null;
+  userId?: string | null;
+  type: NotificationType;
+  title: string;
+  message: string;
+  severity: NotificationSeverity;
+  relatedId?: string | null;
+  read: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  companyId: string;
+  subBrandId?: string | null;
+  actorId?: string | null;
+  actorRole: 'admin' | 'sub_brand_owner';
+  actorName: string;
+  actorEmail: string;
+  action: string;
+  resourceType: string;
+  resourceId: string;
+  summary: string;
+  oldValues: Record<string, unknown> | null;
+  newValues: Record<string, unknown> | null;
+  ipAddress: string;
+  createdAt: string;
+}
+
+export interface AuditLogUserOption {
+  id: string;
+  displayName: string;
+  email: string;
+  role: string;
+}

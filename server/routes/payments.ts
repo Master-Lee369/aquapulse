@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 import { connectToMongo } from '../db.ts';
 import { requireAuth, requireCsrf, requireRole } from '../middleware/auth.ts';
 import { GstInvoice, Payment, ProductionRecord, SubBrand } from '../models/index.ts';
+import { extractClientIp, recordAuditLog } from '../utils/audit.ts';
+import { createPaymentReceivedNotification } from '../utils/notifications.ts';
 
 const router = Router();
 
@@ -31,6 +33,7 @@ async function syncTargetBalances(
 ) {
   let updatedProduction: ReturnType<InstanceType<typeof ProductionRecord>['toJSON']> | null = null;
   let updatedInvoice: ReturnType<InstanceType<typeof GstInvoice>['toJSON']> | null = null;
+  let oldProductionSnapshot: { paidAmount: number; balanceAmount: number; subBrandName: string } | null = null;
 
   if (targets.productionRecordId) {
     const prod = await ProductionRecord.findOne({
@@ -40,6 +43,12 @@ async function syncTargetBalances(
     if (!prod) {
       throw new PaymentHttpError(404, 'Referenced production record does not exist in your company.');
     }
+
+    oldProductionSnapshot = {
+      paidAmount: Number(prod.paidAmount || 0),
+      balanceAmount: Number(prod.balanceAmount ?? Math.max(0, prod.totalAmount - prod.paidAmount)),
+      subBrandName: prod.subBrandName || '',
+    };
 
     const clearedPayments = await Payment.find({
       companyId,
@@ -95,7 +104,7 @@ async function syncTargetBalances(
     updatedInvoice = inv.toJSON();
   }
 
-  return { updatedProduction, updatedInvoice };
+  return { updatedProduction, updatedInvoice, oldProductionSnapshot };
 }
 
 // GET /api/payments — Admin sees company payments; sub_brand_owner sees own sub-brand payments only
@@ -285,6 +294,62 @@ router.post('/', requireCsrf, requireAuth, requireRole(['admin']), async (req: R
           invoiceId: rawInvoiceId || null,
         });
 
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: resolvedSubBrandId,
+            actorId: recordedBy,
+            actorRole: req.auth!.role,
+            action: 'payment.recorded',
+            resourceType: 'Payment',
+            resourceId: String(paymentDoc._id),
+            summary: `Recorded ${status} payment of ₹${amount} via ${mode.toUpperCase()} (${referenceNumber})${
+              synced.oldProductionSnapshot && synced.updatedProduction
+                ? ` · balance ₹${synced.oldProductionSnapshot.balanceAmount} → ₹${synced.updatedProduction.balanceAmount}`
+                : ''
+            }`,
+            oldValues: synced.oldProductionSnapshot
+              ? {
+                  paidAmount: synced.oldProductionSnapshot.paidAmount,
+                  balanceAmount: synced.oldProductionSnapshot.balanceAmount,
+                }
+              : null,
+            newValues: {
+              amount,
+              mode,
+              referenceNumber,
+              status,
+              ...(synced.updatedProduction
+                ? {
+                    paidAmount: synced.updatedProduction.paidAmount,
+                    balanceAmount: synced.updatedProduction.balanceAmount,
+                  }
+                : {}),
+            },
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
+
+        if (status === 'cleared') {
+          await createPaymentReceivedNotification(
+            {
+              companyId,
+              subBrandId: resolvedSubBrandId,
+              paymentId: paymentDoc._id,
+              amount,
+              mode,
+              referenceNumber,
+              subBrandName: synced.oldProductionSnapshot?.subBrandName,
+              balanceAmount:
+                synced.updatedProduction && typeof synced.updatedProduction.balanceAmount === 'number'
+                  ? synced.updatedProduction.balanceAmount
+                  : undefined,
+            },
+            session
+          );
+        }
+
         createdPayment = paymentDoc.toJSON();
       });
     } finally {
@@ -338,6 +403,13 @@ router.patch('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (re
           throw new PaymentHttpError(409, 'Payment is already reversed/refunded.');
         }
 
+        const oldPaySnapshot = {
+          amount: payment.amount,
+          mode: payment.mode,
+          referenceNumber: payment.referenceNumber,
+          status: payment.status,
+        };
+
         if (body.amount !== undefined) {
           const nextAmount = roundCurrency(Number(body.amount));
           if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
@@ -373,6 +445,61 @@ router.patch('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (re
           productionRecordId: payment.productionRecordId,
           invoiceId: payment.invoiceId,
         });
+
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: payment.subBrandId || null,
+            actorId: req.auth!.userId,
+            actorRole: req.auth!.role,
+            action: 'payment.updated',
+            resourceType: 'Payment',
+            resourceId: String(payment._id),
+            summary: `Updated payment ${payment.referenceNumber} (₹${oldPaySnapshot.amount} → ₹${payment.amount}, ${oldPaySnapshot.status} → ${payment.status})`,
+            oldValues: {
+              ...oldPaySnapshot,
+              ...(synced.oldProductionSnapshot
+                ? {
+                    paidAmount: synced.oldProductionSnapshot.paidAmount,
+                    balanceAmount: synced.oldProductionSnapshot.balanceAmount,
+                  }
+                : {}),
+            },
+            newValues: {
+              amount: payment.amount,
+              mode: payment.mode,
+              referenceNumber: payment.referenceNumber,
+              status: payment.status,
+              ...(synced.updatedProduction
+                ? {
+                    paidAmount: synced.updatedProduction.paidAmount,
+                    balanceAmount: synced.updatedProduction.balanceAmount,
+                  }
+                : {}),
+            },
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
+
+        if (oldPaySnapshot.status !== 'cleared' && payment.status === 'cleared') {
+          await createPaymentReceivedNotification(
+            {
+              companyId,
+              subBrandId: payment.subBrandId || null,
+              paymentId: payment._id,
+              amount: payment.amount,
+              mode: payment.mode,
+              referenceNumber: payment.referenceNumber,
+              subBrandName: synced.oldProductionSnapshot?.subBrandName,
+              balanceAmount:
+                synced.updatedProduction && typeof synced.updatedProduction.balanceAmount === 'number'
+                  ? synced.updatedProduction.balanceAmount
+                  : undefined,
+            },
+            session
+          );
+        }
 
         updatedPayment = payment.toJSON();
       });
@@ -430,6 +557,7 @@ router.post(
             throw new PaymentHttpError(409, 'Payment is already reversed.');
           }
 
+          const prevStatus = payment.status;
           payment.status = 'refunded';
           await payment.save({ session });
 
@@ -437,6 +565,44 @@ router.post(
             productionRecordId: payment.productionRecordId,
             invoiceId: payment.invoiceId,
           });
+
+          await recordAuditLog(
+            {
+              companyId,
+              subBrandId: payment.subBrandId || null,
+              actorId: req.auth!.userId,
+              actorRole: req.auth!.role,
+              action: 'payment.reversed',
+              resourceType: 'Payment',
+              resourceId: String(payment._id),
+              summary: `Reversed payment ${payment.referenceNumber} (₹${payment.amount})${
+                synced.oldProductionSnapshot && synced.updatedProduction
+                  ? ` · balance ₹${synced.oldProductionSnapshot.balanceAmount} → ₹${synced.updatedProduction.balanceAmount}`
+                  : ''
+              }`,
+              oldValues: {
+                status: prevStatus,
+                amount: payment.amount,
+                ...(synced.oldProductionSnapshot
+                  ? {
+                      paidAmount: synced.oldProductionSnapshot.paidAmount,
+                      balanceAmount: synced.oldProductionSnapshot.balanceAmount,
+                    }
+                  : {}),
+              },
+              newValues: {
+                status: 'refunded',
+                ...(synced.updatedProduction
+                  ? {
+                      paidAmount: synced.updatedProduction.paidAmount,
+                      balanceAmount: synced.updatedProduction.balanceAmount,
+                    }
+                  : {}),
+              },
+              ipAddress: extractClientIp(req),
+            },
+            session
+          );
 
           updatedPayment = payment.toJSON();
         });
@@ -492,6 +658,38 @@ router.delete('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (r
 
         await Payment.deleteOne({ _id: payment._id }).session(session);
         synced = await syncTargetBalances(session, companyId, targets);
+
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: payment.subBrandId || null,
+            actorId: req.auth!.userId,
+            actorRole: req.auth!.role,
+            action: 'payment.deleted',
+            resourceType: 'Payment',
+            resourceId: String(payment._id),
+            summary: `Deleted payment ${payment.referenceNumber} (₹${payment.amount})`,
+            oldValues: {
+              amount: payment.amount,
+              status: payment.status,
+              mode: payment.mode,
+              ...(synced.oldProductionSnapshot
+                ? {
+                    paidAmount: synced.oldProductionSnapshot.paidAmount,
+                    balanceAmount: synced.oldProductionSnapshot.balanceAmount,
+                  }
+                : {}),
+            },
+            newValues: synced.updatedProduction
+              ? {
+                  paidAmount: synced.updatedProduction.paidAmount,
+                  balanceAmount: synced.updatedProduction.balanceAmount,
+                }
+              : null,
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
       });
     } finally {
       await session.endSession();

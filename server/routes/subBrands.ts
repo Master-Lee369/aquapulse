@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { connectToMongo } from '../db.ts';
 import { requireAuth, requireCsrf, requireRole } from '../middleware/auth.ts';
 import { GSTIN_PATTERN, SubBrand } from '../models/index.ts';
+import { extractClientIp, recordAuditLog } from '../utils/audit.ts';
 
 const router = Router();
 
@@ -99,6 +100,28 @@ router.post('/', requireCsrf, requireAuth, requireRole(['admin']), async (req: R
       status: 'active',
     });
 
+    await recordAuditLog({
+      companyId: req.auth!.companyId,
+      subBrandId: subBrand._id,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'sub_brand.created',
+      resourceType: 'SubBrand',
+      resourceId: String(subBrand._id),
+      summary: `Created sub-brand "${subBrand.brandName}" (${subBrand.primarySku})`,
+      oldValues: null,
+      newValues: {
+        brandName: subBrand.brandName,
+        partnerContact: subBrand.partnerContact,
+        gstin: subBrand.gstin,
+        primarySku: subBrand.primarySku,
+        monthlyQuotaCases: subBrand.monthlyQuotaCases,
+        ratePerCase: subBrand.ratePerCase,
+        status: subBrand.status,
+      },
+      ipAddress: extractClientIp(req),
+    });
+
     return res.status(201).json({ ok: true, item: subBrand.toJSON() });
   } catch (err) {
     return res.status(400).json({
@@ -125,6 +148,16 @@ router.patch('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (re
       return res.status(403).json({ ok: false, error: 'Forbidden: sub-brand belongs to another company.' });
     }
 
+    const oldSnapshot = {
+      brandName: subBrand.brandName,
+      partnerContact: subBrand.partnerContact,
+      gstin: subBrand.gstin,
+      primarySku: subBrand.primarySku,
+      monthlyQuotaCases: subBrand.monthlyQuotaCases,
+      ratePerCase: subBrand.ratePerCase,
+      status: subBrand.status,
+    };
+
     const body = (req.body || {}) as Record<string, unknown>;
     if (typeof body.status === 'string') {
       if (body.status !== 'active' && body.status !== 'paused') {
@@ -140,6 +173,29 @@ router.patch('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (re
     if (body.ratePerCase !== undefined) subBrand.ratePerCase = Number(body.ratePerCase);
 
     await subBrand.save();
+
+    await recordAuditLog({
+      companyId: req.auth!.companyId,
+      subBrandId: subBrand._id,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'sub_brand.updated',
+      resourceType: 'SubBrand',
+      resourceId: String(subBrand._id),
+      summary: `Updated sub-brand "${subBrand.brandName}"`,
+      oldValues: oldSnapshot,
+      newValues: {
+        brandName: subBrand.brandName,
+        partnerContact: subBrand.partnerContact,
+        gstin: subBrand.gstin,
+        primarySku: subBrand.primarySku,
+        monthlyQuotaCases: subBrand.monthlyQuotaCases,
+        ratePerCase: subBrand.ratePerCase,
+        status: subBrand.status,
+      },
+      ipAddress: extractClientIp(req),
+    });
+
     return res.status(200).json({ ok: true, item: subBrand.toJSON() });
   } catch (err) {
     return res.status(400).json({

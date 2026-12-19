@@ -9,6 +9,8 @@ import {
   StockMovement,
   SubBrand,
 } from '../models/index.ts';
+import { extractClientIp, recordAuditLog } from '../utils/audit.ts';
+import { handleLowStockCrossing } from '../utils/notifications.ts';
 
 const router = Router();
 
@@ -180,7 +182,9 @@ router.post('/', requireCsrf, async (req: Request, res: Response) => {
         );
 
         if (shouldApplyStock && linkedItem) {
-          linkedItem.quantityOnHand = Number(linkedItem.quantityOnHand) + quantity;
+          const prevQty = Number(linkedItem.quantityOnHand);
+          linkedItem.quantityOnHand = prevQty + quantity;
+          await handleLowStockCrossing(linkedItem, session);
           await linkedItem.save({ session });
 
           await StockMovement.create(
@@ -199,6 +203,32 @@ router.post('/', requireCsrf, async (req: Request, res: Response) => {
           );
           updatedItem = linkedItem.toJSON();
         }
+
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: purchaseDoc.subBrandId ?? null,
+            actorId: recordedBy,
+            actorRole: req.auth!.role,
+            action: 'purchase.created',
+            resourceType: 'Purchase',
+            resourceId: String(purchaseDoc._id),
+            summary: `Created purchase ${purchaseDoc.invoiceNumber} from ${purchaseDoc.vendorName} (₹${purchaseDoc.totalAmount})`,
+            oldValues: null,
+            newValues: {
+              invoiceNumber: purchaseDoc.invoiceNumber,
+              vendorName: purchaseDoc.vendorName,
+              itemCategory: purchaseDoc.itemCategory,
+              quantity: purchaseDoc.quantity,
+              totalAmount: purchaseDoc.totalAmount,
+              paidAmount: purchaseDoc.paidAmount,
+              balanceAmount: purchaseDoc.balanceAmount,
+              status: purchaseDoc.status,
+            },
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
 
         createdPurchase = purchaseDoc.toJSON();
       });
@@ -241,6 +271,18 @@ router.patch('/:id', requireCsrf, async (req: Request, res: Response) => {
     if (purchase.status === 'cancelled') {
       return res.status(409).json({ ok: false, error: 'Cancelled purchases cannot be edited.' });
     }
+
+    const oldSnapshot = {
+      vendorName: purchase.vendorName,
+      invoiceNumber: purchase.invoiceNumber,
+      quantity: purchase.quantity,
+      unitPrice: purchase.unitPrice,
+      gstAmount: purchase.gstAmount,
+      totalAmount: purchase.totalAmount,
+      paidAmount: purchase.paidAmount,
+      balanceAmount: purchase.balanceAmount,
+      status: purchase.status,
+    };
 
     if (typeof body.vendorName === 'string') purchase.vendorName = body.vendorName.trim();
     if (typeof body.vendorGstin === 'string') {
@@ -325,6 +367,31 @@ router.patch('/:id', requireCsrf, async (req: Request, res: Response) => {
     purchase.balanceAmount = roundCurrency(total - purchase.paidAmount);
 
     await purchase.save();
+
+    await recordAuditLog({
+      companyId,
+      subBrandId: purchase.subBrandId ?? null,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'purchase.updated',
+      resourceType: 'Purchase',
+      resourceId: String(purchase._id),
+      summary: `Updated purchase ${purchase.invoiceNumber} (total ₹${oldSnapshot.totalAmount} → ₹${purchase.totalAmount})`,
+      oldValues: oldSnapshot,
+      newValues: {
+        vendorName: purchase.vendorName,
+        invoiceNumber: purchase.invoiceNumber,
+        quantity: purchase.quantity,
+        unitPrice: purchase.unitPrice,
+        gstAmount: purchase.gstAmount,
+        totalAmount: purchase.totalAmount,
+        paidAmount: purchase.paidAmount,
+        balanceAmount: purchase.balanceAmount,
+        status: purchase.status,
+      },
+      ipAddress: extractClientIp(req),
+    });
+
     return res.status(200).json({ ok: true, item: purchase.toJSON() });
   } catch (err) {
     return res.status(400).json({
@@ -385,12 +452,15 @@ router.post('/:id/receive', requireCsrf, async (req: Request, res: Response) => 
           return;
         }
 
+        const prevStatus = purchase.status;
+        let prevItemQty: number | null = null;
         purchase.status = 'received';
         if (item) {
           purchase.inventoryItemId = item._id;
           purchase.stockApplied = true;
-
-          item.quantityOnHand = Number(item.quantityOnHand) + Number(purchase.quantity);
+          prevItemQty = Number(item.quantityOnHand);
+          item.quantityOnHand = prevItemQty + Number(purchase.quantity);
+          await handleLowStockCrossing(item, session);
           await item.save({ session });
 
           await StockMovement.create(
@@ -412,6 +482,34 @@ router.post('/:id/receive', requireCsrf, async (req: Request, res: Response) => 
         }
 
         await purchase.save({ session });
+
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: purchase.subBrandId ?? null,
+            actorId: performedBy,
+            actorRole: req.auth!.role,
+            action: 'purchase.received',
+            resourceType: 'Purchase',
+            resourceId: String(purchase._id),
+            summary: `Received purchase ${purchase.invoiceNumber}${
+              item ? ` (+${purchase.quantity} to ${item.name})` : ''
+            }`,
+            oldValues: {
+              status: prevStatus,
+              stockApplied: false,
+              ...(prevItemQty !== null ? { inventoryQuantity: prevItemQty } : {}),
+            },
+            newValues: {
+              status: 'received',
+              stockApplied: purchase.stockApplied,
+              ...(item ? { inventoryQuantity: item.quantityOnHand } : {}),
+            },
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
+
         updatedPurchase = purchase.toJSON();
       });
     } finally {
@@ -461,6 +559,10 @@ router.post('/:id/cancel', requireCsrf, async (req: Request, res: Response) => {
           throw new OpsHttpError(409, 'Purchase is already cancelled.');
         }
 
+        const prevStatus = purchase.status;
+        let prevItemQty: number | null = null;
+        let nextItemQty: number | null = null;
+
         if (purchase.stockApplied && purchase.inventoryItemId) {
           const item = await InventoryItem.findOne({
             _id: purchase.inventoryItemId,
@@ -471,14 +573,17 @@ router.post('/:id/cancel', requireCsrf, async (req: Request, res: Response) => {
             throw new OpsHttpError(404, 'Linked inventory item not found to reverse stock.');
           }
 
-          if (Number(item.quantityOnHand) < Number(purchase.quantity)) {
+          prevItemQty = Number(item.quantityOnHand);
+          if (prevItemQty < Number(purchase.quantity)) {
             throw new OpsHttpError(
               409,
               `Cannot cancel received purchase: available stock (${item.quantityOnHand}) is less than purchase quantity (${purchase.quantity}).`
             );
           }
 
-          item.quantityOnHand = Number(item.quantityOnHand) - Number(purchase.quantity);
+          nextItemQty = prevItemQty - Number(purchase.quantity);
+          item.quantityOnHand = nextItemQty;
+          await handleLowStockCrossing(item, session);
           await item.save({ session });
 
           await StockMovement.create(
@@ -502,6 +607,30 @@ router.post('/:id/cancel', requireCsrf, async (req: Request, res: Response) => {
 
         purchase.status = 'cancelled';
         await purchase.save({ session });
+
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: purchase.subBrandId ?? null,
+            actorId: performedBy,
+            actorRole: req.auth!.role,
+            action: 'purchase.cancelled',
+            resourceType: 'Purchase',
+            resourceId: String(purchase._id),
+            summary: `Cancelled purchase ${purchase.invoiceNumber}`,
+            oldValues: {
+              status: prevStatus,
+              ...(prevItemQty !== null ? { inventoryQuantity: prevItemQty } : {}),
+            },
+            newValues: {
+              status: 'cancelled',
+              ...(nextItemQty !== null ? { inventoryQuantity: nextItemQty } : {}),
+            },
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
+
         updatedPurchase = purchase.toJSON();
       });
     } finally {

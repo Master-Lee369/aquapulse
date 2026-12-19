@@ -12,6 +12,7 @@ import {
   requireCsrf,
   requireRole,
 } from '../middleware/auth.ts';
+import { extractClientIp, recordAuditLog } from '../utils/audit.ts';
 
 const router = Router();
 
@@ -171,6 +172,21 @@ router.post('/register', requireCsrf, async (req: Request, res: Response) => {
 
     res.cookie(AUTH_COOKIE_NAME, token, getCookieOptions(req));
 
+    await recordAuditLog({
+      companyId: company._id,
+      actorId: user._id,
+      actorRole: 'admin',
+      actorName: user.displayName,
+      actorEmail: user.email,
+      action: 'auth.register',
+      resourceType: 'Company',
+      resourceId: String(company._id),
+      summary: `Registered plant "${company.name}" and admin account ${user.email}`,
+      oldValues: null,
+      newValues: { email: user.email, displayName: user.displayName, role: 'admin', companyName: company.name },
+      ipAddress: extractClientIp(req),
+    });
+
     return res.status(201).json({
       ok: true,
       user: formatUserResponse(user),
@@ -217,6 +233,21 @@ router.post('/login', requireCsrf, async (req: Request, res: Response) => {
 
     const passwordMatches = await bcrypt.compare(password, user.passwordHash);
     if (!passwordMatches) {
+      await recordAuditLog({
+        companyId: user.companyId,
+        subBrandId: user.subBrandId || null,
+        actorId: user._id,
+        actorRole: user.role,
+        actorName: user.displayName,
+        actorEmail: user.email,
+        action: 'auth.login_failed',
+        resourceType: 'User',
+        resourceId: String(user._id),
+        summary: `Failed login attempt for ${user.email}`,
+        oldValues: null,
+        newValues: { reason: 'Invalid password' },
+        ipAddress: extractClientIp(req),
+      });
       return res.status(401).json({ ok: false, error: 'Invalid email or password.' });
     }
 
@@ -236,6 +267,22 @@ router.post('/login', requireCsrf, async (req: Request, res: Response) => {
 
     res.cookie(AUTH_COOKIE_NAME, token, getCookieOptions(req));
 
+    await recordAuditLog({
+      companyId: user.companyId,
+      subBrandId: user.subBrandId || null,
+      actorId: user._id,
+      actorRole: user.role,
+      actorName: user.displayName,
+      actorEmail: user.email,
+      action: 'auth.login',
+      resourceType: 'User',
+      resourceId: String(user._id),
+      summary: `User ${user.email} signed in (${user.role})`,
+      oldValues: null,
+      newValues: { email: user.email, role: user.role },
+      ipAddress: extractClientIp(req),
+    });
+
     return res.status(200).json({
       ok: true,
       user: formatUserResponse(user),
@@ -250,7 +297,36 @@ router.post('/login', requireCsrf, async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/logout
-router.post('/logout', requireCsrf, (req: Request, res: Response) => {
+router.post('/logout', requireCsrf, async (req: Request, res: Response) => {
+  const token = req.cookies?.[AUTH_COOKIE_NAME];
+  if (typeof token === 'string' && token) {
+    try {
+      const payload = jwt.verify(token, getJwtSecret()) as {
+        sub?: string;
+        role?: 'admin' | 'sub_brand_owner';
+        companyId?: string;
+        subBrandId?: string | null;
+      };
+      if (payload?.sub && payload?.companyId && (payload.role === 'admin' || payload.role === 'sub_brand_owner')) {
+        await connectToMongo();
+        await recordAuditLog({
+          companyId: payload.companyId,
+          subBrandId: payload.subBrandId || null,
+          actorId: payload.sub,
+          actorRole: payload.role,
+          action: 'auth.logout',
+          resourceType: 'User',
+          resourceId: String(payload.sub),
+          summary: `User signed out (${payload.role})`,
+          oldValues: null,
+          newValues: { loggedOut: true },
+          ipAddress: extractClientIp(req),
+        });
+      }
+    } catch {
+      // Ignore expired/invalid cookie during logout
+    }
+  }
   const opts = getCookieOptions(req);
   res.clearCookie(AUTH_COOKIE_NAME, {
     httpOnly: opts.httpOnly,
@@ -337,6 +413,26 @@ router.post(
         role: 'sub_brand_owner',
         companyId: req.auth!.companyId,
         subBrandId: subBrand._id,
+      });
+
+      await recordAuditLog({
+        companyId: req.auth!.companyId,
+        subBrandId: subBrand._id,
+        actorId: req.auth!.userId,
+        actorRole: req.auth!.role,
+        action: 'owner.created',
+        resourceType: 'User',
+        resourceId: String(ownerUser._id),
+        summary: `Created sub-brand owner ${ownerUser.email} for ${subBrand.brandName}`,
+        oldValues: null,
+        newValues: {
+          email: ownerUser.email,
+          displayName: ownerUser.displayName,
+          role: 'sub_brand_owner',
+          subBrandId: String(subBrand._id),
+          brandName: subBrand.brandName,
+        },
+        ipAddress: extractClientIp(req),
       });
 
       return res.status(201).json({

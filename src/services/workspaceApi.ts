@@ -1,4 +1,6 @@
 import type {
+  AuditLogRecord,
+  AuditLogUserOption,
   BatchStatus,
   Company,
   DashboardData,
@@ -7,6 +9,8 @@ import type {
   InventoryItemRecord,
   InventoryUnit,
   InvoiceStatus,
+  NotificationRecord,
+  NotificationType,
   PaymentMode,
   PaymentRecord,
   ProductType,
@@ -536,4 +540,98 @@ export async function downloadReportExportApi(
   URL.revokeObjectURL(url);
 }
 
+export async function fetchNotificationsApi(params?: {
+  type?: NotificationType | 'all';
+  unreadOnly?: boolean;
+}): Promise<{ items: NotificationRecord[]; unreadCount: number }> {
+  const sp = new URLSearchParams();
+  if (params?.type && params.type !== 'all') sp.set('type', params.type);
+  if (params?.unreadOnly) sp.set('unreadOnly', 'true');
+  const qs = sp.toString();
+  const res = await fetch(`/api/notifications${qs ? `?${qs}` : ''}`, {
+    credentials: 'include',
+  });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    items: NotificationRecord[];
+    unreadCount: number;
+    error?: string;
+  }>(res);
+  return { items: payload.items, unreadCount: payload.unreadCount };
+}
 
+export async function sendPaymentReminderApi(input: {
+  productionRecordId: string;
+  message?: string;
+}): Promise<NotificationRecord> {
+  const res = await fetch('/api/notifications/payment-reminders', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(input),
+  });
+  const payload = await parseJsonOrThrow<ApiItemResponse<NotificationRecord>>(res);
+  return payload.item;
+}
+
+export async function markNotificationReadApi(
+  id: string
+): Promise<{ item: NotificationRecord; unreadCount: number }> {
+  const res = await fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({}),
+  });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    item: NotificationRecord;
+    unreadCount: number;
+    error?: string;
+  }>(res);
+  return { item: payload.item, unreadCount: payload.unreadCount };
+}
+
+export async function markAllNotificationsReadApi(
+  type?: NotificationType | 'all'
+): Promise<{ modifiedCount: number; unreadCount: number }> {
+  const res = await fetch('/api/notifications/read-all', {
+    method: 'POST',
+    credentials: 'include',
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ type: type || 'all' }),
+  });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    modifiedCount: number;
+    unreadCount: number;
+    error?: string;
+  }>(res);
+  return { modifiedCount: payload.modifiedCount, unreadCount: payload.unreadCount };
+}
+
+export async function fetchAuditLogsApi(params?: {
+  search?: string;
+  actorId?: string;
+  action?: string;
+  startDate?: string;
+  endDate?: string;
+}): Promise<{ items: AuditLogRecord[]; users: AuditLogUserOption[] }> {
+  const sp = new URLSearchParams();
+  if (params?.search?.trim()) sp.set('search', params.search.trim());
+  if (params?.actorId && params.actorId !== 'all') sp.set('actorId', params.actorId);
+  if (params?.action && params.action !== 'all') sp.set('action', params.action);
+  if (params?.startDate) sp.set('startDate', params.startDate);
+  if (params?.endDate) sp.set('endDate', params.endDate);
+  const qs = sp.toString();
+  const res = await fetch(`/api/audit-logs${qs ? `?${qs}` : ''}`, {
+    credentials: 'include',
+  });
+  const payload = await parseJsonOrThrow<{
+    ok: boolean;
+    items: AuditLogRecord[];
+    users: AuditLogUserOption[];
+    error?: string;
+  }>(res);
+  return { items: payload.items, users: payload.users };
+}

@@ -9,6 +9,7 @@ import { fetchCurrentSession, logoutSession } from './services/authApi';
 import {
   fetchAdminOpsData,
   fetchDashboardApi,
+  fetchNotificationsApi,
   fetchWorkspaceData,
 } from './services/workspaceApi';
 import type {
@@ -18,6 +19,7 @@ import type {
   GstInvoice,
   InventoryItemRecord,
   InvoiceStatus,
+  NotificationRecord,
   PaymentRecord,
   ProductionBatch,
   PurchaseRecord,
@@ -208,6 +210,8 @@ function AppRoutes() {
   const [inventoryItems, setInventoryItems] = useState<InventoryItemRecord[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovementRecord[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   // Demo preview state when user isn't signed in yet (separate from MongoDB API state)
   const [demoMode, setDemoMode] = useState(false);
@@ -250,12 +254,13 @@ function AppRoutes() {
     setWorkspaceError(null);
     try {
       const isAdmin = userRole === 'admin' || userRole === 'plant_admin';
-      const [data, adminData, dashData] = await Promise.all([
+      const [data, adminData, dashData, notifData] = await Promise.all([
         fetchWorkspaceData(),
         isAdmin
           ? fetchAdminOpsData()
           : Promise.resolve({ purchases: [], inventoryItems: [], stockMovements: [] }),
         fetchDashboardApi(),
+        fetchNotificationsApi(),
       ]);
       setSubBrands(data.subBrands);
       setBatches(data.batches);
@@ -265,6 +270,8 @@ function AppRoutes() {
       setInventoryItems(adminData.inventoryItems);
       setStockMovements(adminData.stockMovements);
       setDashboard(dashData);
+      setNotifications(notifData.items);
+      setUnreadNotifications(notifData.unreadCount);
     } catch (err) {
       setWorkspaceError(
         err instanceof Error ? err.message : 'Unable to load workspace data from server.'
@@ -278,6 +285,14 @@ function AppRoutes() {
     if (!authReady || !uid || !companyId) return;
     void refreshWorkspace();
   }, [authReady, uid, companyId, refreshWorkspace]);
+
+  const handleNotificationsChange = useCallback(
+    (items: NotificationRecord[], unread: number) => {
+      setNotifications(items);
+      setUnreadNotifications(unread);
+    },
+    []
+  );
 
   const handleAuthSuccess = (user: UserProfile, comp: Company) => {
     setDemoMode(false);
@@ -300,6 +315,8 @@ function AppRoutes() {
     setInventoryItems([]);
     setStockMovements([]);
     setDashboard(null);
+    setNotifications([]);
+    setUnreadNotifications(0);
     setWorkspaceError(null);
     navigate('/');
   };
@@ -376,6 +393,9 @@ function AppRoutes() {
               inventoryItems={inventoryItems}
               stockMovements={stockMovements}
               dashboard={dashboard}
+              notifications={notifications}
+              unreadNotifications={unreadNotifications}
+              onNotificationsChange={handleNotificationsChange}
               loadingData={workspaceLoading}
               loadError={workspaceError}
               isDemoMode={false}

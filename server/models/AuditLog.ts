@@ -4,11 +4,16 @@ import type { UserRole } from './User.ts';
 export interface IAuditLog extends Document {
   companyId: Types.ObjectId;
   subBrandId?: Types.ObjectId | null;
-  actorId: Types.ObjectId;
+  actorId?: Types.ObjectId | null;
   actorRole: UserRole;
+  actorName: string;
+  actorEmail: string;
   action: string;
   resourceType: string;
   resourceId: string;
+  summary: string;
+  oldValues: Record<string, unknown> | null;
+  newValues: Record<string, unknown> | null;
   details: Record<string, unknown>;
   ipAddress: string;
   createdAt: Date;
@@ -32,7 +37,7 @@ const auditLogSchema = new Schema<IAuditLog>(
     actorId: {
       type: Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      default: null,
       index: true,
     },
     actorRole: {
@@ -40,12 +45,25 @@ const auditLogSchema = new Schema<IAuditLog>(
       enum: ['admin', 'sub_brand_owner'],
       required: true,
     },
+    actorName: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      default: '',
+    },
+    actorEmail: {
+      type: String,
+      trim: true,
+      maxlength: 180,
+      default: '',
+    },
     action: {
       type: String,
       required: true,
       trim: true,
       minlength: 2,
       maxlength: 80,
+      index: true,
     },
     resourceType: {
       type: String,
@@ -59,6 +77,20 @@ const auditLogSchema = new Schema<IAuditLog>(
       required: true,
       trim: true,
       maxlength: 120,
+    },
+    summary: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+      default: '',
+    },
+    oldValues: {
+      type: Schema.Types.Mixed,
+      default: null,
+    },
+    newValues: {
+      type: Schema.Types.Mixed,
+      default: null,
     },
     details: {
       type: Schema.Types.Mixed,
@@ -86,5 +118,6 @@ const auditLogSchema = new Schema<IAuditLog>(
 );
 
 auditLogSchema.index({ companyId: 1, subBrandId: 1, createdAt: -1 });
+auditLogSchema.index({ companyId: 1, action: 1, createdAt: -1 });
 
 export const AuditLog = mongoose.models.AuditLog || mongoose.model<IAuditLog>('AuditLog', auditLogSchema);

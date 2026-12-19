@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AquaPulseLogo } from '../components/AquaPulseLogo';
+import { AuditLogView } from '../components/workspace/AuditLogView';
 import { DashboardOverview } from '../components/workspace/DashboardOverview';
 import { InvoicePreviewModal } from '../components/workspace/InvoicePreviewModal';
+import { NotificationsView } from '../components/workspace/NotificationsView';
 import { ReportsView } from '../components/workspace/ReportsView';
 import {
   AddBatchModal,
@@ -26,6 +28,9 @@ import {
   deleteInvoiceApi,
   deleteProductionRecordApi,
   fetchDashboardApi,
+  fetchNotificationsApi,
+  markAllNotificationsReadApi,
+  markNotificationReadApi,
   receivePurchaseApi,
   recordPaymentApi,
   recordStockMovementApi,
@@ -45,6 +50,7 @@ import type {
   GstInvoice,
   InventoryItemRecord,
   InvoiceStatus,
+  NotificationRecord,
   PaymentRecord,
   ProductionBatch,
   PurchaseCategory,
@@ -65,6 +71,8 @@ type NavTab =
   | 'purchases'
   | 'inventory'
   | 'reports'
+  | 'notifications'
+  | 'auditlog'
   | 'settings';
 
 interface WorkspacePageProps {
@@ -79,6 +87,9 @@ interface WorkspacePageProps {
   inventoryItems?: InventoryItemRecord[];
   stockMovements?: StockMovementRecord[];
   dashboard?: DashboardData | null;
+  notifications?: NotificationRecord[];
+  unreadNotifications?: number;
+  onNotificationsChange?: (items: NotificationRecord[], unreadCount: number) => void;
   loadingData?: boolean;
   loadError?: string | null;
   isDemoMode: boolean;
@@ -124,6 +135,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   inventoryItems = [],
   stockMovements = [],
   dashboard = null,
+  notifications = [],
+  unreadNotifications = 0,
+  onNotificationsChange,
   loadingData = false,
   loadError = null,
   isDemoMode,
@@ -136,6 +150,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<NavTab>(initialTab);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [bellOpen, setBellOpen] = useState(false);
 
   // Filters
   const [batchSearch, setBatchSearch] = useState('');
@@ -346,9 +361,44 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
     if (
       nextRole === 'sub_brand_owner' &&
-      (activeTab === 'settings' || activeTab === 'purchases' || activeTab === 'inventory')
+      (activeTab === 'settings' ||
+        activeTab === 'purchases' ||
+        activeTab === 'inventory' ||
+        activeTab === 'auditlog')
     ) {
       setActiveTab('overview');
+    }
+  };
+
+  const scopedBellNotifications = useMemo(() => {
+    if (!isSubBrandView) return notifications;
+    return notifications.filter(
+      (n) => n.type !== 'low_stock' && (!activeSubBrandId || n.subBrandId === activeSubBrandId)
+    );
+  }, [notifications, isSubBrandView, activeSubBrandId]);
+
+  const effectiveUnreadCount = useMemo(() => {
+    if (!isSubBrandView) return unreadNotifications;
+    return scopedBellNotifications.filter((n) => !n.read).length;
+  }, [isSubBrandView, unreadNotifications, scopedBellNotifications]);
+
+  const handleBellMarkRead = async (id: string) => {
+    try {
+      await markNotificationReadApi(id);
+      const refreshed = await fetchNotificationsApi();
+      onNotificationsChange?.(refreshed.items, refreshed.unreadCount);
+    } catch {
+      // Ignore transient bell popover errors; full feedback shows in NotificationsView
+    }
+  };
+
+  const handleBellMarkAllRead = async () => {
+    try {
+      await markAllNotificationsReadApi();
+      const refreshed = await fetchNotificationsApi();
+      onNotificationsChange?.(refreshed.items, refreshed.unreadCount);
+    } catch {
+      // Ignore transient bell popover errors
     }
   };
 
@@ -434,6 +484,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
         ]
       : []),
     { id: 'reports', label: 'Reports', icon: 'analytics' },
+    { id: 'notifications', label: 'Notifications', icon: 'notifications' },
+    ...(canEdit ? [{ id: 'auditlog' as NavTab, label: 'Audit Log', icon: 'history' }] : []),
     ...(!isSubBrandView ? [{ id: 'settings' as NavTab, label: 'Plant Settings', icon: 'tune' }] : []),
   ];
 
@@ -471,7 +523,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   <span className="material-symbols-outlined text-lg shrink-0" aria-hidden="true">
                     {item.icon}
                   </span>
-                  <span>{item.label}</span>
+                  <span className="flex-1 text-left">{item.label}</span>
+                  {item.id === 'notifications' && effectiveUnreadCount > 0 && (
+                    <span className="ml-auto rounded-full bg-deep-teal text-on-deep-teal px-2 py-0.5 text-[10px] font-mono font-semibold tabular-nums">
+                      {effectiveUnreadCount > 99 ? '99+' : effectiveUnreadCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -616,6 +673,89 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            {!isDemoMode && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setBellOpen((prev) => !prev)}
+                  aria-label="Notifications"
+                  aria-expanded={bellOpen}
+                  className="relative p-2 rounded-full border border-border-subtle bg-surface text-deep-teal hover:bg-mist cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-lg block" aria-hidden="true">
+                    notifications
+                  </span>
+                  {effectiveUnreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-error text-on-deep-teal text-[10px] font-mono font-semibold flex items-center justify-center tabular-nums">
+                      {effectiveUnreadCount > 99 ? '99+' : effectiveUnreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {bellOpen && (
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-panel bg-surface border border-border-subtle shadow-xl z-40 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-headline text-xs font-semibold text-deep-teal">
+                          Notifications
+                        </p>
+                        <p className="text-[11px] text-muted">{effectiveUnreadCount} unread</p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {effectiveUnreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleBellMarkAllRead()}
+                            className="text-[11px] font-semibold text-deep-teal hover:underline cursor-pointer"
+                          >
+                            Mark all read
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBellOpen(false);
+                            setActiveTab('notifications');
+                          }}
+                          className="text-[11px] font-semibold text-deep-teal hover:underline cursor-pointer"
+                        >
+                          View all
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-border-subtle">
+                      {scopedBellNotifications.slice(0, 6).map((n) => (
+                        <div
+                          key={n.id}
+                          className={`px-4 py-3 space-y-1 ${n.read ? 'bg-surface' : 'bg-light-aqua/20'}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-deep-teal truncate">{n.title}</p>
+                            {!n.read && (
+                              <button
+                                type="button"
+                                onClick={() => void handleBellMarkRead(n.id)}
+                                className="text-[11px] font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
+                              >
+                                Mark read
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-on-surface line-clamp-2">{n.message}</p>
+                        </div>
+                      ))}
+                      {scopedBellNotifications.length === 0 && (
+                        <p className="px-4 py-6 text-center text-xs text-muted">
+                          No notifications yet.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {canEdit && activeTab === 'production' && (
               <button
                 type="button"
@@ -1718,6 +1858,20 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               isDemoMode={isDemoMode}
             />
           )}
+
+          {/* NOTIFICATIONS TAB */}
+          {activeTab === 'notifications' && (
+            <NotificationsView
+              isAccountAdmin={isAccountAdmin}
+              isSubBrandView={isSubBrandView}
+              batches={scopedBatches}
+              isDemoMode={isDemoMode}
+              onNotificationsChanged={onNotificationsChange}
+            />
+          )}
+
+          {/* AUDIT LOG TAB (Admin Only) */}
+          {activeTab === 'auditlog' && canEdit && <AuditLogView isDemoMode={isDemoMode} />}
 
           {/* SETTINGS TAB */}
           {activeTab === 'settings' && !isSubBrandView && (

@@ -9,10 +9,12 @@ import mongoose from 'mongoose';
 import { connectToMongo, getMongoStatus } from './server/db.ts';
 import { requireAuth, requireCsrf, requireRole } from './server/middleware/auth.ts';
 import authRouter from './server/routes/auth.ts';
+import auditLogsRouter from './server/routes/auditLogs.ts';
 import companyRouter from './server/routes/company.ts';
 import dashboardRouter from './server/routes/dashboard.ts';
 import inventoryRouter from './server/routes/inventory.ts';
 import invoicesRouter from './server/routes/invoices.ts';
+import notificationsRouter from './server/routes/notifications.ts';
 import paymentsRouter from './server/routes/payments.ts';
 import productionRecordsRouter from './server/routes/productionRecords.ts';
 import purchasesRouter from './server/routes/purchases.ts';
@@ -60,6 +62,8 @@ async function startServer() {
   app.use('/api/payments', paymentsRouter);
   app.use('/api/purchases', purchasesRouter);
   app.use('/api/inventory', inventoryRouter);
+  app.use('/api/notifications', notificationsRouter);
+  app.use('/api/audit-logs', auditLogsRouter);
   app.use('/api/company', companyRouter);
 
   app.get('/api/health', async (_req, res) => {
@@ -268,6 +272,8 @@ async function startServer() {
       try {
         await connectToMongo();
         const companyId = req.auth!.companyId;
+        await AuditLog.deleteMany({ companyId });
+        await Notification.deleteMany({ companyId });
         await StockMovement.deleteMany({ companyId });
         await Purchase.deleteMany({ companyId });
         await InventoryItem.deleteMany({ companyId });

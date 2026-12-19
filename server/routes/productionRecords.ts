@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { connectToMongo } from '../db.ts';
 import { requireAuth, requireCsrf, requireRole } from '../middleware/auth.ts';
 import { Payment, ProductionRecord, SubBrand } from '../models/index.ts';
+import { extractClientIp, recordAuditLog } from '../utils/audit.ts';
 
 const router = Router();
 
@@ -193,6 +194,32 @@ router.post('/', requireCsrf, requireAuth, requireRole(['admin']), async (req: R
           );
         }
 
+        await recordAuditLog(
+          {
+            companyId,
+            subBrandId: record.subBrandId,
+            actorId: ownerId,
+            actorRole: req.auth!.role,
+            action: 'production.created',
+            resourceType: 'ProductionRecord',
+            resourceId: String(record._id),
+            summary: `Logged batch ${record.batchCode} (${record.quantity} ${record.unit}, total ₹${record.totalAmount})`,
+            oldValues: null,
+            newValues: {
+              batchCode: record.batchCode,
+              quantity: record.quantity,
+              unit: record.unit,
+              unitPrice: record.unitPrice,
+              totalAmount: record.totalAmount,
+              paidAmount: record.paidAmount,
+              balanceAmount: record.balanceAmount,
+              status: record.status,
+            },
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
+
         createdRecord = record;
       });
     } finally {
@@ -230,6 +257,18 @@ router.patch('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (re
         error: 'Forbidden: production record belongs to another company.',
       });
     }
+
+    const oldSnapshot = {
+      status: record.status,
+      quantity: record.quantity,
+      unit: record.unit,
+      unitPrice: record.unitPrice,
+      totalAmount: record.totalAmount,
+      paidAmount: record.paidAmount,
+      balanceAmount: record.balanceAmount,
+      tdsPpm: record.tdsPpm,
+      phLevel: record.phLevel,
+    };
 
     const body = (req.body || {}) as Record<string, unknown>;
     if (typeof body.status === 'string') {
@@ -274,6 +313,31 @@ router.patch('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (re
     record.paidAmount = sumPaid;
 
     await record.save();
+
+    await recordAuditLog({
+      companyId: req.auth!.companyId,
+      subBrandId: record.subBrandId,
+      actorId: req.auth!.userId,
+      actorRole: req.auth!.role,
+      action: 'production.updated',
+      resourceType: 'ProductionRecord',
+      resourceId: String(record._id),
+      summary: `Updated batch ${record.batchCode} (${oldSnapshot.status} → ${record.status})`,
+      oldValues: oldSnapshot,
+      newValues: {
+        status: record.status,
+        quantity: record.quantity,
+        unit: record.unit,
+        unitPrice: record.unitPrice,
+        totalAmount: record.totalAmount,
+        paidAmount: record.paidAmount,
+        balanceAmount: record.balanceAmount,
+        tdsPpm: record.tdsPpm,
+        phLevel: record.phLevel,
+      },
+      ipAddress: extractClientIp(req),
+    });
+
     return res.status(200).json({ ok: true, item: record.toJSON() });
   } catch (err) {
     return res.status(400).json({
@@ -320,6 +384,29 @@ router.delete('/:id', requireCsrf, requireAuth, requireRole(['admin']), async (r
           productionRecordId: record._id,
         }).session(session);
         await ProductionRecord.deleteOne({ _id: record._id }).session(session);
+
+        await recordAuditLog(
+          {
+            companyId: req.auth!.companyId,
+            subBrandId: record.subBrandId,
+            actorId: req.auth!.userId,
+            actorRole: req.auth!.role,
+            action: 'production.deleted',
+            resourceType: 'ProductionRecord',
+            resourceId: String(record._id),
+            summary: `Deleted production batch ${record.batchCode}`,
+            oldValues: {
+              batchCode: record.batchCode,
+              quantity: record.quantity,
+              totalAmount: record.totalAmount,
+              balanceAmount: record.balanceAmount,
+              status: record.status,
+            },
+            newValues: null,
+            ipAddress: extractClientIp(req),
+          },
+          session
+        );
       });
     } finally {
       await session.endSession();

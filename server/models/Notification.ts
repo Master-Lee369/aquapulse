@@ -1,14 +1,17 @@
 import mongoose, { Schema, type Document, type Types } from 'mongoose';
 
 export type NotificationSeverity = 'info' | 'warning' | 'error' | 'success';
+export type NotificationType = 'payment_reminder' | 'low_stock' | 'payment_received';
 
 export interface INotification extends Document {
   companyId: Types.ObjectId;
   subBrandId?: Types.ObjectId | null;
   userId?: Types.ObjectId | null;
+  type: NotificationType;
   title: string;
   message: string;
   severity: NotificationSeverity;
+  relatedId?: string | null;
   read: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -34,12 +37,19 @@ const notificationSchema = new Schema<INotification>(
       default: null,
       index: true,
     },
+    type: {
+      type: String,
+      enum: ['payment_reminder', 'low_stock', 'payment_received'],
+      required: true,
+      default: 'payment_received',
+      index: true,
+    },
     title: {
       type: String,
       required: true,
       trim: true,
       minlength: 2,
-      maxlength: 120,
+      maxlength: 140,
     },
     message: {
       type: String,
@@ -53,6 +63,12 @@ const notificationSchema = new Schema<INotification>(
       enum: ['info', 'warning', 'error', 'success'],
       required: true,
       default: 'info',
+    },
+    relatedId: {
+      type: String,
+      trim: true,
+      maxlength: 120,
+      default: null,
     },
     read: {
       type: Boolean,
@@ -74,7 +90,8 @@ const notificationSchema = new Schema<INotification>(
   }
 );
 
-notificationSchema.index({ companyId: 1, subBrandId: 1 });
+notificationSchema.index({ companyId: 1, subBrandId: 1, createdAt: -1 });
+notificationSchema.index({ companyId: 1, type: 1, read: 1 });
 
 export const Notification =
   mongoose.models.Notification || mongoose.model<INotification>('Notification', notificationSchema);
