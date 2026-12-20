@@ -40,7 +40,7 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({ isAuthenticated })
     <header
       className={`fixed inset-x-0 top-0 z-40 transition-all duration-300 ${
         solidBar
-          ? 'bg-surface/85 backdrop-blur-xl border-b border-border-subtle/70 shadow-[0_8px_32px_rgba(0,55,54,0.08)]'
+          ? 'bg-white/85 backdrop-blur-xl border-b border-[#C6ECEB]/75 shadow-[0_8px_32px_rgba(0,84,83,0.09)]'
           : 'bg-transparent border-b border-white/10'
       }`}
     >
@@ -82,7 +82,11 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({ isAuthenticated })
           {isAuthenticated ? (
             <Link
               to="/workspace"
-              className="inline-flex items-center justify-center rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-6 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 hover:brightness-105 transition-all shadow-[0_4px_16px_rgba(22,171,169,0.28)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vibrant-aqua"
+              className={`inline-flex items-center justify-center rounded-full px-6 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#16ABA9] ${
+                solidBar
+                  ? 'bg-[#005453] text-white hover:bg-[#005453]/90 shadow-[0_6px_18px_rgba(0,84,83,0.2)]'
+                  : 'bg-[#C6ECEB] text-[#005453] hover:bg-white shadow-[0_6px_22px_rgba(0,84,83,0.28)]'
+              }`}
             >
               Open workspace
             </Link>
@@ -90,20 +94,20 @@ export const LandingNavbar: React.FC<LandingNavbarProps> = ({ isAuthenticated })
             <>
               <Link
                 to="/"
-                className={`text-sm font-semibold whitespace-nowrap shrink-0 px-3 py-2 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vibrant-aqua ${
+                className={`text-sm font-semibold whitespace-nowrap shrink-0 px-3 py-2 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#16ABA9] ${
                   solidBar
-                    ? 'text-deep-teal hover:bg-mist'
-                    : 'text-white/90 hover:text-white hover:bg-white/10'
+                    ? 'text-[#005453] hover:bg-[#E6EFEF]'
+                    : 'text-white/95 hover:text-white hover:bg-white/12'
                 }`}
               >
                 Login
               </Link>
               <Link
                 to="/register"
-                className={`inline-flex items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vibrant-aqua ${
+                className={`inline-flex items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#16ABA9] ${
                   solidBar
-                    ? 'bg-deep-teal text-on-deep-teal hover:bg-deep-teal-dark shadow-[0_6px_18px_rgba(0,84,83,0.22)]'
-                    : 'bg-vibrant-aqua text-on-vibrant-aqua hover:brightness-105 shadow-[0_6px_22px_rgba(22,171,169,0.34)]'
+                    ? 'bg-[#005453] text-white hover:bg-[#005453]/90 shadow-[0_6px_18px_rgba(0,84,83,0.22)]'
+                    : 'bg-[#C6ECEB] text-[#005453] hover:bg-white shadow-[0_6px_22px_rgba(0,84,83,0.3)]'
                 }`}
               >
                 Register your company

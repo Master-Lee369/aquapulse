@@ -1,4 +1,25 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+  BarChart3,
+  Bell,
+  Boxes,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Droplets,
+  ExternalLink,
+  Factory,
+  History,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  ReceiptText,
+  Search,
+  Settings,
+  ShoppingCart,
+  X,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AquaPulseLogo } from '../components/AquaPulseLogo';
 import { AuditLogView } from '../components/workspace/AuditLogView';
@@ -6,6 +27,7 @@ import { DashboardOverview } from '../components/workspace/DashboardOverview';
 import { InvoicePreviewModal } from '../components/workspace/InvoicePreviewModal';
 import { NotificationsView } from '../components/workspace/NotificationsView';
 import { ReportsView } from '../components/workspace/ReportsView';
+import { WaterDropEmptyState } from '../components/workspace/WaterDropEmptyState';
 import {
   AddBatchModal,
   AddInvoiceModal,
@@ -149,9 +171,38 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
   onCompanyChange,
   initialTab = 'overview',
 }) => {
+  const prefersReducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<NavTab>(initialTab);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const topBarRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (topBarRef.current && !topBarRef.current.contains(e.target as Node)) {
+        setBellOpen(false);
+        setProfileOpen(false);
+        setSearchOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBellOpen(false);
+        setProfileOpen(false);
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   // Filters
   const [batchSearch, setBatchSearch] = useState('');
@@ -476,60 +527,223 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
     }
   };
 
-  const navItems: Array<{ id: NavTab; label: string; icon: string }> = [
-    { id: 'overview', label: 'Overview', icon: 'dashboard' },
-    { id: 'production', label: 'Production & QC', icon: 'precision_manufacturing' },
-    { id: 'subbrands', label: 'Sub-Brands', icon: 'water_bottle' },
-    { id: 'invoices', label: 'GST Invoices', icon: 'receipt_long' },
+  const navItems: Array<{ id: NavTab; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+    { id: 'production', label: 'Production & QC', Icon: Factory },
+    { id: 'subbrands', label: 'Sub-Brands', Icon: Droplets },
+    { id: 'invoices', label: 'GST Invoices', Icon: ReceiptText },
     ...(canEdit
       ? [
-          { id: 'purchases' as NavTab, label: 'Purchases', icon: 'shopping_cart' },
-          { id: 'inventory' as NavTab, label: 'Inventory', icon: 'inventory_2' },
+          { id: 'purchases' as NavTab, label: 'Purchases', Icon: ShoppingCart },
+          { id: 'inventory' as NavTab, label: 'Inventory', Icon: Boxes },
         ]
       : []),
-    { id: 'reports', label: 'Reports', icon: 'analytics' },
-    { id: 'notifications', label: 'Notifications', icon: 'notifications' },
-    ...(canEdit ? [{ id: 'auditlog' as NavTab, label: 'Audit Log', icon: 'history' }] : []),
-    ...(!isSubBrandView ? [{ id: 'settings' as NavTab, label: 'Plant Settings', icon: 'tune' }] : []),
+    { id: 'reports', label: 'Reports', Icon: BarChart3 },
+    { id: 'notifications', label: 'Notifications', Icon: Bell },
+    ...(canEdit ? [{ id: 'auditlog' as NavTab, label: 'Audit Log', Icon: History }] : []),
+    ...(!isSubBrandView ? [{ id: 'settings' as NavTab, label: 'Plant Settings', Icon: Settings }] : []),
   ];
 
   const activeSectionTitle = navItems.find((n) => n.id === activeTab)?.label || 'Overview';
 
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return [];
+    const results: Array<{ id: string; group: string; title: string; subtitle: string; tab: NavTab; filterText?: string }> = [];
+
+    for (const b of scopedBatches) {
+      if (
+        b.batchCode.toLowerCase().includes(q) ||
+        b.subBrandName.toLowerCase().includes(q) ||
+        b.sku.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: `bat-${b.id}`,
+          group: 'Production',
+          title: b.batchCode,
+          subtitle: `${b.subBrandName} · ${b.sku}`,
+          tab: 'production',
+          filterText: b.batchCode,
+        });
+      }
+      if (results.length >= 12) break;
+    }
+
+    for (const inv of scopedInvoices) {
+      if (
+        inv.invoiceNumber.toLowerCase().includes(q) ||
+        inv.buyerName.toLowerCase().includes(q) ||
+        inv.buyerGstin.toLowerCase().includes(q)
+      ) {
+        results.push({
+          id: `inv-${inv.id}`,
+          group: 'GST Invoice',
+          title: inv.invoiceNumber,
+          subtitle: `${inv.buyerName} · ${formatInr(inv.totalAmount)}`,
+          tab: 'invoices',
+          filterText: inv.invoiceNumber,
+        });
+      }
+      if (results.length >= 12) break;
+    }
+
+    for (const sb of scopedSubBrands) {
+      if (sb.brandName.toLowerCase().includes(q) || sb.gstin.toLowerCase().includes(q)) {
+        results.push({
+          id: `sb-${sb.id}`,
+          group: 'Sub-Brand',
+          title: sb.brandName,
+          subtitle: sb.primarySku,
+          tab: 'subbrands',
+        });
+      }
+    }
+
+    if (canEdit) {
+      for (const p of purchases) {
+        if (p.vendorName.toLowerCase().includes(q) || p.invoiceNumber.toLowerCase().includes(q)) {
+          results.push({
+            id: `pur-${p.id}`,
+            group: 'Purchase',
+            title: p.invoiceNumber,
+            subtitle: `${p.vendorName} · ${formatInr(p.totalAmount)}`,
+            tab: 'purchases',
+            filterText: p.invoiceNumber,
+          });
+        }
+        if (results.length >= 16) break;
+      }
+
+      for (const item of inventoryItems) {
+        if (item.name.toLowerCase().includes(q) || item.skuCode.toLowerCase().includes(q)) {
+          results.push({
+            id: `stock-${item.id}`,
+            group: 'Inventory',
+            title: item.name,
+            subtitle: `${item.skuCode} · ${formatNumber(item.quantityOnHand)} ${item.unit}`,
+            tab: 'inventory',
+            filterText: item.skuCode,
+          });
+        }
+        if (results.length >= 18) break;
+      }
+    }
+
+    return results.slice(0, 8);
+  }, [globalSearch, scopedBatches, scopedInvoices, scopedSubBrands, canEdit, purchases, inventoryItems]);
+
+  const userInitials = useMemo(() => {
+    const parts = (profile.displayName || 'AP').trim().split(/\s+/);
+    return parts
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('') || 'AP';
+  }, [profile.displayName]);
+
+  const handleGlobalSearchJump = (item: (typeof globalSearchResults)[number]) => {
+    if (item.tab === 'production' && item.filterText) setBatchSearch(item.filterText);
+    if (item.tab === 'invoices' && item.filterText) setInvoiceSearch(item.filterText);
+    if (item.tab === 'purchases' && item.filterText) setPurchaseSearch(item.filterText);
+    if (item.tab === 'inventory' && item.filterText) setInventorySearch(item.filterText);
+    setActiveTab(item.tab);
+    setSearchOpen(false);
+    setGlobalSearch('');
+  };
+
   return (
     <div className="min-h-screen bg-mist text-on-surface flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-surface border-r border-border-subtle justify-between">
-        <div>
-          <div className="px-6 py-5 border-b border-border-subtle">
-            <Link to="/landing" className="inline-flex">
-              <AquaPulseLogo size="sm" />
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        className={`hidden lg:flex shrink-0 flex-col bg-surface border-r border-border-subtle/80 shadow-[4px_0_24px_rgba(0,84,83,0.03)] justify-between sticky top-0 h-screen transition-[width] duration-250 ease-out ${
+          sidebarCollapsed ? 'w-[78px]' : 'w-64'
+        }`}
+      >
+        <div className="flex flex-col min-h-0 flex-1">
+          <div className={`py-5 border-b border-border-subtle flex items-center ${sidebarCollapsed ? 'px-3 justify-center' : 'px-5 justify-between'} gap-2`}>
+            <Link
+              to="/landing"
+              title="AquaPulse Landing"
+              className="inline-flex items-center min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vibrant-aqua rounded-md"
+            >
+              {sidebarCollapsed ? (
+                <span className="relative inline-flex items-center justify-center w-9 h-9" aria-label="AquaPulse">
+                  <span className="w-4 h-4 rounded-sm border-2 border-deep-teal" />
+                  <span className="w-4 h-4 rounded-full bg-vibrant-aqua -ml-1.5" />
+                </span>
+              ) : (
+                <AquaPulseLogo size="sm" />
+              )}
             </Link>
-            <div className="mt-4 space-y-0.5">
-              <p className="text-sm font-semibold text-deep-teal truncate">{company.name}</p>
-              <p className="font-mono text-xs text-muted">{company.gstin}</p>
-            </div>
+            {!sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="p-1.5 rounded-lg text-muted hover:text-deep-teal hover:bg-mist transition-colors cursor-pointer shrink-0"
+              >
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
-          <nav className="p-3 space-y-1" aria-label="Workspace navigation">
-            {navItems.map((item) => {
-              const active = activeTab === item.id;
+          {sidebarCollapsed ? (
+            <div className="px-3 pt-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="p-1.5 rounded-lg text-muted hover:text-deep-teal hover:bg-mist transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <div className="px-5 pt-4 pb-2 space-y-0.5">
+              <p className="text-xs font-semibold text-deep-teal truncate">{company.name}</p>
+              <p className="font-mono text-[11px] text-muted truncate">{company.gstin}</p>
+            </div>
+          )}
+
+          <nav className="p-3 space-y-1 overflow-y-auto flex-1" aria-label="Workspace navigation">
+            {navItems.map(({ id, label, Icon }) => {
+              const active = activeTab === id;
               return (
                 <button
-                  key={item.id}
+                  key={id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-md text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-light-aqua/60 text-deep-teal font-semibold'
-                      : 'text-muted hover:bg-mist hover:text-deep-teal'
+                  onClick={() => setActiveTab(id)}
+                  title={sidebarCollapsed ? label : undefined}
+                  aria-current={active ? 'page' : undefined}
+                  className={`relative w-full flex items-center ${
+                    sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'gap-3 px-3.5 py-2.5'
+                  } rounded-xl text-sm font-medium transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vibrant-aqua ${
+                    active ? 'text-deep-teal font-semibold' : 'text-muted hover:text-deep-teal hover:bg-mist/70'
                   }`}
                 >
-                  <span className="material-symbols-outlined text-lg shrink-0" aria-hidden="true">
-                    {item.icon}
-                  </span>
-                  <span className="flex-1 text-left">{item.label}</span>
-                  {item.id === 'notifications' && effectiveUnreadCount > 0 && (
-                    <span className="ml-auto rounded-full bg-deep-teal text-on-deep-teal px-2 py-0.5 text-[10px] font-mono font-semibold tabular-nums">
+                  {active && (
+                    <motion.span
+                      layoutId="workspace-nav-active"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { type: 'spring', stiffness: 420, damping: 34 }
+                      }
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-xl bg-light-aqua/65 border border-vibrant-aqua/20 shadow-[0_4px_14px_rgba(22,171,169,0.12)]"
+                    />
+                  )}
+                  <Icon className={`relative z-10 w-[18px] h-[18px] shrink-0 ${active ? 'text-deep-teal' : ''}`} aria-hidden="true" />
+                  {!sidebarCollapsed && <span className="relative z-10 flex-1 text-left truncate">{label}</span>}
+                  {id === 'notifications' && effectiveUnreadCount > 0 && (
+                    <span
+                      className={`relative z-10 rounded-full bg-deep-teal text-on-deep-teal text-[10px] font-mono font-semibold tabular-nums ${
+                        sidebarCollapsed
+                          ? 'absolute top-1 right-2 min-w-[16px] h-4 px-1 flex items-center justify-center'
+                          : 'ml-auto px-2 py-0.5'
+                      }`}
+                    >
                       {effectiveUnreadCount > 99 ? '99+' : effectiveUnreadCount}
                     </span>
                   )}
@@ -539,17 +753,17 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
           </nav>
         </div>
 
-        <div className="p-4 border-t border-border-subtle space-y-3">
-          {(isDemoMode || (isAccountAdmin && currentUser?.role !== 'sub_brand_owner')) && (
-            <div className="rounded-card bg-mist p-3 space-y-2">
-              <p className="text-xs font-semibold text-deep-teal">Preview as sub-brand</p>
-              <div className="grid grid-cols-2 gap-1 bg-surface p-1 rounded-md border border-border-subtle">
+        <div className={`border-t border-border-subtle ${sidebarCollapsed ? 'p-3' : 'p-4'} space-y-3`}>
+          {!sidebarCollapsed && (isDemoMode || (isAccountAdmin && currentUser?.role !== 'sub_brand_owner')) && (
+            <div className="rounded-card bg-mist/80 p-3 space-y-2 border border-border-subtle/70">
+              <p className="text-[11px] font-semibold text-deep-teal">Preview as sub-brand</p>
+              <div className="grid grid-cols-2 gap-1 bg-surface p-1 rounded-lg border border-border-subtle">
                 <button
                   type="button"
                   onClick={() => handleRoleSwitch(isDemoMode ? 'plant_admin' : 'admin')}
-                  className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`py-1 px-2 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     !isSubBrandView
-                      ? 'bg-deep-teal text-on-deep-teal'
+                      ? 'bg-deep-teal text-on-deep-teal shadow-sm'
                       : 'text-muted hover:text-deep-teal'
                   }`}
                 >
@@ -558,9 +772,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 <button
                   type="button"
                   onClick={() => handleRoleSwitch('sub_brand_owner')}
-                  className={`py-1 px-2 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`py-1 px-2 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     isSubBrandView
-                      ? 'bg-deep-teal text-on-deep-teal'
+                      ? 'bg-deep-teal text-on-deep-teal shadow-sm'
                       : 'text-muted hover:text-deep-teal'
                   }`}
                 >
@@ -570,202 +784,185 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 px-1">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-deep-teal truncate">{profile.displayName}</p>
-              <p className="text-[11px] text-muted truncate">
-                {isDemoMode ? 'Demo Mode (Not Saved)' : 'MongoDB Synced'}
-              </p>
-            </div>
-            {isDemoMode && onExitDemo ? (
-              <button
-                type="button"
-                onClick={onExitDemo}
-                className="text-xs font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
-              >
-                Sign In
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void onLogout?.()}
-                className="text-xs font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
-              >
-                Sign Out
-              </button>
+          <div className={`flex items-center ${sidebarCollapsed ? 'justify-center' : 'justify-between gap-2 px-1'}`}>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-deep-teal truncate">{profile.displayName}</p>
+                <p className="text-[11px] text-muted truncate">
+                  {isDemoMode ? 'Demo Mode' : isOwnerSession ? 'Sub-Brand Owner' : 'Plant Admin'}
+                </p>
+              </div>
             )}
+            <button
+              type="button"
+              onClick={() => (isDemoMode && onExitDemo ? onExitDemo() : void onLogout?.())}
+              title={isDemoMode ? 'Sign In' : 'Sign Out'}
+              aria-label={isDemoMode ? 'Sign In' : 'Sign Out'}
+              className="p-2 rounded-lg text-muted hover:text-deep-teal hover:bg-mist transition-colors shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+            </button>
           </div>
         </div>
       </aside>
 
       {/* Mobile Drawer */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-deep-teal-deepest/40"
-            onClick={() => setMobileNavOpen(false)}
-          />
-          <aside className="relative z-50 w-64 bg-surface h-full flex flex-col justify-between p-4 border-r border-border-subtle">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <AquaPulseLogo size="sm" />
+      <AnimatePresence>
+        {mobileNavOpen && (
+          <div className="fixed inset-0 z-40 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
+              className="fixed inset-0 bg-deep-teal-deepest/45 backdrop-blur-[2px]"
+              onClick={() => setMobileNavOpen(false)}
+            />
+            <motion.aside
+              initial={prefersReducedMotion ? false : { x: -260 }}
+              animate={{ x: 0 }}
+              exit={prefersReducedMotion ? undefined : { x: -260 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.24, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-50 w-64 bg-surface h-full flex flex-col justify-between p-4 border-r border-border-subtle shadow-2xl"
+            >
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <AquaPulseLogo size="sm" />
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(false)}
+                    className="p-1.5 rounded-lg text-muted hover:text-deep-teal hover:bg-mist cursor-pointer"
+                    aria-label="Close menu"
+                  >
+                    <X className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+                <nav className="space-y-1">
+                  {navItems.map(({ id, label, Icon }) => {
+                    const active = activeTab === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(id);
+                          setMobileNavOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-light-aqua/65 text-deep-teal font-semibold'
+                            : 'text-muted hover:bg-mist hover:text-deep-teal'
+                        }`}
+                      >
+                        <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+                        <span className="flex-1 text-left">{label}</span>
+                        {id === 'notifications' && effectiveUnreadCount > 0 && (
+                          <span className="rounded-full bg-deep-teal text-on-deep-teal px-2 py-0.5 text-[10px] font-mono font-semibold tabular-nums">
+                            {effectiveUnreadCount > 99 ? '99+' : effectiveUnreadCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+              <div className="border-t border-border-subtle pt-3 flex items-center justify-between">
+                <span className="text-xs font-semibold text-deep-teal truncate">{profile.displayName}</span>
                 <button
                   type="button"
-                  onClick={() => setMobileNavOpen(false)}
-                  className="p-1 text-muted hover:text-deep-teal"
-                  aria-label="Close menu"
+                  onClick={() => (isDemoMode && onExitDemo ? onExitDemo() : void onLogout?.())}
+                  className="text-xs font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
                 >
-                  <span className="material-symbols-outlined text-xl">close</span>
+                  {isDemoMode ? 'Sign In' : 'Sign Out'}
                 </button>
               </div>
-              <nav className="space-y-1">
-                {navItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileNavOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium ${
-                      activeTab === item.id ? 'bg-light-aqua/60 text-deep-teal font-semibold' : 'text-muted'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-lg">{item.icon}</span>
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-              </nav>
-            </div>
-            <div className="border-t border-border-subtle pt-3 flex items-center justify-between">
-              <span className="text-xs font-semibold text-deep-teal">{profile.displayName}</span>
-              <button
-                type="button"
-                onClick={() => (isDemoMode && onExitDemo ? onExitDemo() : void onLogout?.())}
-                className="text-xs font-semibold text-deep-teal underline"
-              >
-                {isDemoMode ? 'Sign In' : 'Sign Out'}
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-surface border-b border-border-subtle px-6 py-4 flex items-center justify-between gap-4">
+        <header
+          ref={topBarRef}
+          className="sticky top-0 z-30 bg-surface/88 backdrop-blur-xl border-b border-border-subtle/80 shadow-[0_4px_20px_rgba(0,84,83,0.04)] px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4"
+        >
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-1.5 rounded-md border border-border-subtle text-deep-teal"
+              className="lg:hidden p-2 rounded-xl border border-border-subtle text-deep-teal hover:bg-mist cursor-pointer shrink-0"
             >
-              <span className="material-symbols-outlined text-xl" aria-hidden="true">
-                menu
-              </span>
+              <Menu className="w-4 h-4" aria-hidden="true" />
             </button>
             <div className="min-w-0">
-              <p className="text-xs text-muted truncate">
-                {company.name} / {isSubBrandView ? 'Sub-Brand Owner Portal (Read-Only)' : 'Plant Admin Console'}
+              <p className="text-[11px] text-muted truncate hidden sm:block">
+                {company.name} / {isSubBrandView ? 'Sub-Brand Owner Portal' : 'Plant Admin Console'}
                 {isDemoMode ? ' · Demo Mode' : ''}
               </p>
-              <h1 className="font-headline text-xl font-semibold text-deep-teal truncate">
+              <h1 className="font-headline text-lg sm:text-xl font-semibold text-deep-teal truncate leading-tight">
                 {activeSectionTitle}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {!isDemoMode && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setBellOpen((prev) => !prev)}
-                  aria-label="Notifications"
-                  aria-expanded={bellOpen}
-                  className="relative p-2 rounded-full border border-border-subtle bg-surface text-deep-teal hover:bg-mist cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-lg block" aria-hidden="true">
-                    notifications
-                  </span>
-                  {effectiveUnreadCount > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-error text-on-deep-teal text-[10px] font-mono font-semibold flex items-center justify-center tabular-nums">
-                      {effectiveUnreadCount > 99 ? '99+' : effectiveUnreadCount}
-                    </span>
-                  )}
-                </button>
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            {/* Global Search */}
+            <div className="relative hidden md:block w-56 lg:w-72">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={globalSearch}
+                onFocus={() => setSearchOpen(true)}
+                onChange={(e) => {
+                  setGlobalSearch(e.target.value);
+                  setSearchOpen(true);
+                }}
+                placeholder="Search batches, bills, stock..."
+                aria-label="Global workspace search"
+                className="w-full rounded-full bg-mist/75 border border-border-subtle pl-9 pr-3.5 py-2 text-xs text-deep-teal placeholder:text-muted focus:bg-surface focus:border-vibrant-aqua focus:outline-none transition-colors"
+              />
 
-                {bellOpen && (
-                  <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-panel bg-surface border border-border-subtle shadow-xl z-40 overflow-hidden">
-                    <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between gap-2">
-                      <div>
-                        <p className="font-headline text-xs font-semibold text-deep-teal">
-                          Notifications
-                        </p>
-                        <p className="text-[11px] text-muted">{effectiveUnreadCount} unread</p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        {effectiveUnreadCount > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => void handleBellMarkAllRead()}
-                            className="text-[11px] font-semibold text-deep-teal hover:underline cursor-pointer"
-                          >
-                            Mark all read
-                          </button>
-                        )}
+              {searchOpen && globalSearch.trim().length > 0 && (
+                <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-surface border border-border-subtle shadow-[0_18px_42px_rgba(0,55,54,0.14)] z-40 overflow-hidden">
+                  {globalSearchResults.length > 0 ? (
+                    <div className="divide-y divide-border-subtle max-h-80 overflow-y-auto">
+                      {globalSearchResults.map((res) => (
                         <button
+                          key={res.id}
                           type="button"
-                          onClick={() => {
-                            setBellOpen(false);
-                            setActiveTab('notifications');
-                          }}
-                          className="text-[11px] font-semibold text-deep-teal hover:underline cursor-pointer"
+                          onClick={() => handleGlobalSearchJump(res)}
+                          className="w-full px-4 py-2.5 text-left hover:bg-light-aqua/25 transition-colors flex items-center justify-between gap-3 cursor-pointer"
                         >
-                          View all
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="max-h-80 overflow-y-auto divide-y divide-border-subtle">
-                      {scopedBellNotifications.slice(0, 6).map((n) => (
-                        <div
-                          key={n.id}
-                          className={`px-4 py-3 space-y-1 ${n.read ? 'bg-surface' : 'bg-light-aqua/20'}`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-deep-teal truncate">{n.title}</p>
-                            {!n.read && (
-                              <button
-                                type="button"
-                                onClick={() => void handleBellMarkRead(n.id)}
-                                className="text-[11px] font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
-                              >
-                                Mark read
-                              </button>
-                            )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-deep-teal truncate">{res.title}</p>
+                            <p className="text-[11px] text-muted truncate">{res.subtitle}</p>
                           </div>
-                          <p className="text-[11px] text-on-surface line-clamp-2">{n.message}</p>
-                        </div>
+                          <span className="text-[10px] font-semibold text-muted whitespace-nowrap shrink-0">
+                            {res.group}
+                          </span>
+                        </button>
                       ))}
-                      {scopedBellNotifications.length === 0 && (
-                        <p className="px-4 py-6 text-center text-xs text-muted">
-                          No notifications yet.
-                        </p>
-                      )}
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  ) : (
+                    <p className="px-4 py-5 text-center text-xs text-muted">
+                      No matching records found.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
 
             {canEdit && activeTab === 'production' && (
               <button
                 type="button"
                 onClick={() => setShowAddBatch(true)}
                 disabled={subBrands.length === 0}
-                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:brightness-105 disabled:opacity-50 cursor-pointer shadow-[0_4px_14px_rgba(22,171,169,0.22)]"
               >
                 + Log Batch
               </button>
@@ -774,7 +971,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               <button
                 type="button"
                 onClick={() => setShowAddSubBrand(true)}
-                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:brightness-105 cursor-pointer shadow-[0_4px_14px_rgba(22,171,169,0.22)]"
               >
                 + Add Sub-Brand
               </button>
@@ -784,7 +981,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                 type="button"
                 onClick={() => setShowAddInvoice(true)}
                 disabled={subBrands.length === 0}
-                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                className="hidden sm:inline-flex rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:brightness-105 disabled:opacity-50 cursor-pointer shadow-[0_4px_14px_rgba(22,171,169,0.22)]"
               >
                 + New GST Invoice
               </button>
@@ -796,7 +993,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   setEditingPurchase(null);
                   setShowPurchaseModal(true);
                 }}
-                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:brightness-105 cursor-pointer shadow-[0_4px_14px_rgba(22,171,169,0.22)]"
               >
                 + New Purchase
               </button>
@@ -808,15 +1005,190 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   setEditingInventoryItem(null);
                   setShowInventoryModal(true);
                 }}
-                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90 cursor-pointer"
+                className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:brightness-105 cursor-pointer shadow-[0_4px_14px_rgba(22,171,169,0.22)]"
               >
                 + Add Inventory Item
               </button>
             )}
+
+            {/* Notifications Bell */}
+            {!isDemoMode && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileOpen(false);
+                    setSearchOpen(false);
+                    setBellOpen((prev) => !prev);
+                  }}
+                  aria-label="Notifications"
+                  aria-expanded={bellOpen}
+                  className="relative w-9 h-9 rounded-full border border-border-subtle bg-surface text-deep-teal hover:bg-mist flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Bell className="w-4 h-4" aria-hidden="true" />
+                  {effectiveUnreadCount > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-error text-on-deep-teal text-[10px] font-mono font-semibold flex items-center justify-center tabular-nums">
+                      {effectiveUnreadCount > 99 ? '99+' : effectiveUnreadCount}
+                    </span>
+                  )}
+                </button>
+
+                <AnimatePresence>
+                  {bellOpen && (
+                    <motion.div
+                      initial={prefersReducedMotion ? false : { opacity: 0, y: 6, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={prefersReducedMotion ? undefined : { opacity: 0, y: 4, scale: 0.98 }}
+                      transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
+                      className="absolute right-0 mt-2 w-80 sm:w-96 rounded-panel bg-surface border border-border-subtle shadow-[0_18px_42px_rgba(0,55,54,0.14)] z-40 overflow-hidden"
+                    >
+                      <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-headline text-xs font-semibold text-deep-teal">
+                            Notifications
+                          </p>
+                          <p className="text-[11px] text-muted">{effectiveUnreadCount} unread</p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {effectiveUnreadCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => void handleBellMarkAllRead()}
+                              className="text-[11px] font-semibold text-deep-teal hover:underline cursor-pointer"
+                            >
+                              Mark all read
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBellOpen(false);
+                              setActiveTab('notifications');
+                            }}
+                            className="text-[11px] font-semibold text-deep-teal hover:underline cursor-pointer"
+                          >
+                            View all
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="max-h-80 overflow-y-auto divide-y divide-border-subtle">
+                        {scopedBellNotifications.slice(0, 6).map((n) => (
+                          <div
+                            key={n.id}
+                            className={`px-4 py-3 space-y-1 transition-colors hover:bg-mist/40 ${
+                              n.read ? 'bg-surface' : 'bg-light-aqua/20'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-semibold text-deep-teal truncate">{n.title}</p>
+                              {!n.read && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleBellMarkRead(n.id)}
+                                  className="text-[11px] font-semibold text-deep-teal hover:underline shrink-0 cursor-pointer"
+                                >
+                                  Mark read
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-on-surface line-clamp-2">{n.message}</p>
+                          </div>
+                        ))}
+                        {scopedBellNotifications.length === 0 && (
+                          <WaterDropEmptyState
+                            compact
+                            title="All caught up"
+                            description="New payment alerts and reminders appear here."
+                          />
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+
+            {/* Profile Menu */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setBellOpen(false);
+                  setSearchOpen(false);
+                  setProfileOpen((prev) => !prev);
+                }}
+                aria-label="Open profile menu"
+                aria-expanded={profileOpen}
+                className="flex items-center gap-2 rounded-full border border-border-subtle bg-surface hover:bg-mist pl-1 pr-2.5 py-1 transition-colors cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-deep-teal text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                  {userInitials}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-muted hidden sm:block" aria-hidden="true" />
+              </button>
+
+              <AnimatePresence>
+                {profileOpen && (
+                  <motion.div
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={prefersReducedMotion ? undefined : { opacity: 0, y: 4, scale: 0.98 }}
+                    transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
+                    className="absolute right-0 mt-2 w-60 rounded-2xl bg-surface border border-border-subtle shadow-[0_18px_42px_rgba(0,55,54,0.14)] z-40 overflow-hidden"
+                  >
+                    <div className="px-4 py-3 border-b border-border-subtle bg-mist/40">
+                      <p className="text-xs font-semibold text-deep-teal truncate">{profile.displayName}</p>
+                      <p className="text-[11px] text-muted truncate">
+                        {isDemoMode ? 'Demo Preview' : isOwnerSession ? 'Sub-Brand Owner' : 'Plant Admin'} · {company.plantCode}
+                      </p>
+                    </div>
+                    <div className="p-1.5 space-y-0.5 text-xs">
+                      {!isSubBrandView && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            setActiveTab('settings');
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-deep-teal hover:bg-mist transition-colors cursor-pointer"
+                        >
+                          <Settings className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
+                          <span>Plant Settings</span>
+                        </button>
+                      )}
+                      <Link
+                        to="/landing"
+                        onClick={() => setProfileOpen(false)}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-deep-teal hover:bg-mist transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
+                        <span>View Landing Page</span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          if (isDemoMode && onExitDemo) {
+                            onExitDemo();
+                          } else {
+                            void onLogout?.();
+                          }
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-error hover:bg-error/10 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>{isDemoMode ? 'Exit Demo & Sign In' : 'Sign Out'}</span>
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </header>
 
-        <main className="flex-1 p-6 max-w-[1280px] w-full mx-auto space-y-6">
+        <main className="flex-1 p-4 sm:p-6 max-w-[1280px] w-full mx-auto space-y-6">
           {isDemoMode && (
             <div className="rounded-card bg-surface border border-border-subtle px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
               <span className="text-deep-teal font-medium">
@@ -945,6 +1317,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             </div>
           )}
 
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="space-y-6"
+            >
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
             <DashboardOverview
@@ -957,6 +1338,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               onViewInventory={canEdit ? () => setActiveTab('inventory') : undefined}
               showAdminOpsCards={canEdit}
               isDemoMode={isDemoMode}
+              userName={profile.displayName}
+              companyName={company.name}
+              isSubBrandView={isSubBrandView}
             />
           )}
 
@@ -996,10 +1380,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               </div>
 
               {filteredBatches.length > 0 ? (
-                <div className="overflow-x-auto">
+                <div className="overflow-auto max-h-[540px]">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                    <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                      <tr className="border-b border-border-subtle text-xs text-muted">
                         <th className="py-3 px-4 font-medium">Batch Code</th>
                         <th className="py-3 px-4 font-medium">Sub-Brand / SKU</th>
                         <th className="py-3 px-4 font-medium text-right">Quantity</th>
@@ -1020,7 +1404,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                         const paidAmt = b.paidAmount ?? 0;
                         const balanceAmt = b.balanceAmount ?? Math.max(0, totalAmt - paidAmt);
                         return (
-                          <tr key={b.id} className="hover:bg-mist/30 transition-colors">
+                          <tr key={b.id} className="hover:bg-light-aqua/20 transition-colors">
                             <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
                               {b.batchCode}
                             </td>
@@ -1048,21 +1432,24 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                             </td>
                             <td className="py-3 px-4 whitespace-nowrap">
                               <span
-                                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
                                   b.status === 'dispatched'
-                                    ? 'text-success'
+                                    ? 'bg-success/10 text-success border-success/25'
                                     : b.status === 'approved'
-                                    ? 'text-deep-teal'
-                                    : 'text-warning'
+                                    ? 'bg-light-aqua/45 text-deep-teal border-vibrant-aqua/30'
+                                    : 'bg-warning/10 text-warning border-warning/30'
                                 }`}
                               >
-                                <span className="material-symbols-outlined text-base" aria-hidden="true">
-                                  {b.status === 'dispatched'
-                                    ? 'local_shipping'
-                                    : b.status === 'approved'
-                                    ? 'verified'
-                                    : 'science'}
-                                </span>
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    b.status === 'dispatched'
+                                      ? 'bg-success'
+                                      : b.status === 'approved'
+                                      ? 'bg-deep-teal'
+                                      : 'bg-warning'
+                                  }`}
+                                  aria-hidden="true"
+                                />
                                 <span>
                                   {b.status === 'qc_pending'
                                     ? 'QC Pending'
@@ -1143,18 +1530,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   </table>
                 </div>
               ) : (
-                <div className="p-12 text-center space-y-3">
-                  <p className="text-sm text-muted">No production batches match your current filter.</p>
-                  {canEdit && subBrands.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAddBatch(true)}
-                      className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
-                    >
-                      Log First Batch
-                    </button>
-                  )}
-                </div>
+                <WaterDropEmptyState
+                  title="No matching production batches"
+                  description="Adjust your search or status filter, or log a new bottling run to start tracking QC and balances."
+                  action={
+                    canEdit && subBrands.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddBatch(true)}
+                        className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        Log First Batch
+                      </button>
+                    ) : undefined
+                  }
+                />
               )}
 
               {!isDemoMode && payments.length > 0 && (
@@ -1163,9 +1553,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                     <h3 className="text-xs font-semibold text-deep-teal">Recorded Payments</h3>
                     <span className="text-xs text-muted">{payments.length} entries</span>
                   </div>
-                  <div className="overflow-x-auto">
+                  <div className="overflow-auto max-h-[360px]">
                     <table className="w-full text-left border-collapse">
-                      <thead>
+                      <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
                         <tr className="border-b border-border-subtle text-xs text-muted">
                           <th className="py-2.5 px-4 font-medium">Reference</th>
                           <th className="py-2.5 px-4 font-medium">Mode</th>
@@ -1176,21 +1566,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                       </thead>
                       <tbody className="divide-y divide-border-subtle text-xs">
                         {payments.map((p) => (
-                          <tr key={p.id}>
+                          <tr key={p.id} className="hover:bg-light-aqua/20 transition-colors">
                             <td className="py-2.5 px-4 font-mono text-deep-teal">{p.referenceNumber}</td>
                             <td className="py-2.5 px-4 uppercase text-muted">{p.mode}</td>
                             <td className="py-2.5 px-4 font-mono tabular-nums text-right">
                               {formatInr(p.amount)}
                             </td>
-                            <td className="py-2.5 px-4 capitalize font-semibold">
+                            <td className="py-2.5 px-4 capitalize">
                               <span
-                                className={
+                                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
                                   p.status === 'cleared'
-                                    ? 'text-success'
+                                    ? 'bg-success/10 text-success border-success/25'
                                     : p.status === 'pending'
-                                    ? 'text-warning'
-                                    : 'text-error'
-                                }
+                                    ? 'bg-warning/10 text-warning border-warning/30'
+                                    : 'bg-error/10 text-error border-error/25'
+                                }`}
                               >
                                 {p.status}
                               </span>
@@ -1257,20 +1647,20 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                                 );
                               }
                             }}
-                            className={`text-xs font-semibold px-3 py-1 rounded-md border cursor-pointer whitespace-nowrap ${
+                            className={`text-[11px] font-semibold px-3 py-0.5 rounded-full border cursor-pointer whitespace-nowrap transition-colors ${
                               sb.status === 'active'
-                                ? 'border-success/30 text-success bg-success/5'
-                                : 'border-warning/30 text-warning bg-warning/5'
+                                ? 'border-success/30 text-success bg-success/10'
+                                : 'border-warning/30 text-warning bg-warning/10'
                             }`}
                           >
                             {sb.status === 'active' ? 'Active' : 'Paused'}
                           </button>
                         ) : (
                           <span
-                            className={`text-xs font-semibold px-3 py-1 rounded-md border whitespace-nowrap ${
+                            className={`text-[11px] font-semibold px-3 py-0.5 rounded-full border whitespace-nowrap ${
                               sb.status === 'active'
-                                ? 'border-success/30 text-success bg-success/5'
-                                : 'border-warning/30 text-warning bg-warning/5'
+                                ? 'border-success/30 text-success bg-success/10'
+                                : 'border-warning/30 text-warning bg-warning/10'
                             }`}
                           >
                             {sb.status === 'active' ? 'Active' : 'Paused'}
@@ -1314,17 +1704,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   );
                 })
               ) : (
-                <div className="md:col-span-2 rounded-panel bg-surface border border-border-subtle p-12 text-center space-y-3">
-                  <p className="text-sm text-muted">No OEM sub-brands registered under this plant yet.</p>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAddSubBrand(true)}
-                      className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
-                    >
-                      + Add First Sub-Brand
-                    </button>
-                  )}
+                <div className="md:col-span-2 rounded-panel bg-surface border border-border-subtle">
+                  <WaterDropEmptyState
+                    title="No OEM sub-brands yet"
+                    description="Register your first OEM sub-brand partner to start logging batches and issuing GST invoices."
+                    action={
+                      canEdit ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowAddSubBrand(true)}
+                          className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                        >
+                          + Add First Sub-Brand
+                        </button>
+                      ) : undefined
+                    }
+                  />
                 </div>
               )}
             </div>
@@ -1371,10 +1766,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               </div>
 
               {filteredInvoices.length > 0 ? (
-                <div className="overflow-x-auto">
+                <div className="overflow-auto max-h-[540px]">
                   <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                    <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                      <tr className="border-b border-border-subtle text-xs text-muted">
                         <th className="py-3 px-4 font-medium">Invoice #</th>
                         <th className="py-3 px-4 font-medium">Buyer &amp; GSTIN</th>
                         <th className="py-3 px-4 font-medium">Supply</th>
@@ -1389,7 +1784,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                       {filteredInvoices.map((inv) => {
                         const gstTotal = inv.cgstAmount + inv.sgstAmount + inv.igstAmount;
                         return (
-                          <tr key={inv.id} className="hover:bg-mist/30 transition-colors">
+                          <tr key={inv.id} className="hover:bg-light-aqua/20 transition-colors">
                             <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
                               {inv.invoiceNumber}
                             </td>
@@ -1411,23 +1806,28 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                             </td>
                             <td className="py-3 px-4 whitespace-nowrap">
                               <span
-                                className={`inline-flex items-center gap-1 text-xs font-semibold capitalize ${
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize border ${
                                   inv.status === 'paid'
-                                    ? 'text-success'
+                                    ? 'bg-success/10 text-success border-success/25'
                                     : inv.status === 'cancelled'
-                                    ? 'text-error'
+                                    ? 'bg-error/10 text-error border-error/25'
                                     : inv.status === 'issued'
-                                    ? 'text-deep-teal'
-                                    : 'text-warning'
+                                    ? 'bg-light-aqua/45 text-deep-teal border-vibrant-aqua/30'
+                                    : 'bg-warning/10 text-warning border-warning/30'
                                 }`}
                               >
-                                <span className="material-symbols-outlined text-base" aria-hidden="true">
-                                  {inv.status === 'paid'
-                                    ? 'check_circle'
-                                    : inv.status === 'cancelled'
-                                    ? 'cancel'
-                                    : 'description'}
-                                </span>
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    inv.status === 'paid'
+                                      ? 'bg-success'
+                                      : inv.status === 'cancelled'
+                                      ? 'bg-error'
+                                      : inv.status === 'issued'
+                                      ? 'bg-deep-teal'
+                                      : 'bg-warning'
+                                  }`}
+                                  aria-hidden="true"
+                                />
                                 <span>{inv.status}</span>
                               </span>
                             </td>
@@ -1486,18 +1886,21 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   </table>
                 </div>
               ) : (
-                <div className="p-12 text-center space-y-3">
-                  <p className="text-sm text-muted">No GST invoices found for the selected filter.</p>
-                  {canEdit && subBrands.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAddInvoice(true)}
-                      className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
-                    >
-                      Create First GST Invoice
-                    </button>
-                  )}
-                </div>
+                <WaterDropEmptyState
+                  title="No GST invoices found"
+                  description="Try adjusting your search or status filter, or issue a new GST tax invoice."
+                  action={
+                    canEdit && subBrands.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddInvoice(true)}
+                        className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        Create First GST Invoice
+                      </button>
+                    ) : undefined
+                  }
+                />
               )}
             </div>
           )}
@@ -1560,10 +1963,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   </div>
 
                   {filteredPurchases.length > 0 ? (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-auto max-h-[540px]">
                       <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                        <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                          <tr className="border-b border-border-subtle text-xs text-muted">
                             <th className="py-3 px-4 font-medium">Date / Bill #</th>
                             <th className="py-3 px-4 font-medium">Supplier</th>
                             <th className="py-3 px-4 font-medium">Category</th>
@@ -1583,7 +1986,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                               ? inventoryMap.get(p.inventoryItemId)
                               : undefined;
                             return (
-                              <tr key={p.id} className="hover:bg-mist/30 transition-colors">
+                              <tr key={p.id} className="hover:bg-light-aqua/20 transition-colors">
                                 <td className="py-3 px-4 whitespace-nowrap">
                                   <p className="font-mono text-xs font-semibold text-deep-teal">
                                     {p.invoiceNumber}
@@ -1624,12 +2027,12 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                                 </td>
                                 <td className="py-3 px-4 whitespace-nowrap">
                                   <span
-                                    className={`inline-flex items-center gap-1 text-xs font-semibold capitalize ${
+                                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize border ${
                                       p.status === 'paid' || p.status === 'received'
-                                        ? 'text-success'
+                                        ? 'bg-success/10 text-success border-success/25'
                                         : p.status === 'cancelled'
-                                        ? 'text-error'
-                                        : 'text-deep-teal'
+                                        ? 'bg-error/10 text-error border-error/25'
+                                        : 'bg-light-aqua/45 text-deep-teal border-vibrant-aqua/30'
                                     }`}
                                   >
                                     {p.status}
@@ -1684,19 +2087,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                       </table>
                     </div>
                   ) : (
-                    <div className="p-12 text-center space-y-3">
-                      <p className="text-sm text-muted">No supplier purchases match your filter.</p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingPurchase(null);
-                          setShowPurchaseModal(true);
-                        }}
-                        className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
-                      >
-                        + Add First Purchase
-                      </button>
-                    </div>
+                    <WaterDropEmptyState
+                      title="No supplier purchases found"
+                      description="Adjust your filters or add a purchase bill for preforms, caps, labels, or consumables."
+                      action={
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPurchase(null);
+                            setShowPurchaseModal(true);
+                          }}
+                          className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                        >
+                          + Add First Purchase
+                        </button>
+                      }
+                    />
                   )}
                 </div>
               )}
@@ -1735,10 +2141,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                     </div>
 
                     {filteredInventory.length > 0 ? (
-                      <div className="overflow-x-auto">
+                      <div className="overflow-auto max-h-[540px]">
                         <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                          <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                            <tr className="border-b border-border-subtle text-xs text-muted">
                               <th className="py-3 px-4 font-medium">SKU</th>
                               <th className="py-3 px-4 font-medium">Item Name</th>
                               <th className="py-3 px-4 font-medium">Category</th>
@@ -1753,7 +2159,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                             {filteredInventory.map((item) => {
                               const isLowStock = item.quantityOnHand <= item.reorderLevel;
                               return (
-                                <tr key={item.id} className="hover:bg-mist/30 transition-colors">
+                                <tr key={item.id} className="hover:bg-light-aqua/20 transition-colors">
                                   <td className="py-3 px-4 font-mono text-xs font-semibold text-deep-teal whitespace-nowrap">
                                     {item.skuCode}
                                   </td>
@@ -1776,11 +2182,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                                   </td>
                                   <td className="py-3 px-4 whitespace-nowrap">
                                     {isLowStock ? (
-                                      <span className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold bg-error/10 text-error border border-error/30">
+                                      <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-error/10 text-error border border-error/25">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-error" aria-hidden="true" />
                                         Low Stock
                                       </span>
                                     ) : (
-                                      <span className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold bg-success/10 text-success border border-success/30">
+                                      <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-success/10 text-success border border-success/25">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-success" aria-hidden="true" />
                                         In Stock
                                       </span>
                                     )}
@@ -1814,19 +2222,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                         </table>
                       </div>
                     ) : (
-                      <div className="p-12 text-center space-y-3">
-                        <p className="text-sm text-muted">No inventory items match your filter.</p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingInventoryItem(null);
-                            setShowInventoryModal(true);
-                          }}
-                          className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold cursor-pointer"
-                        >
-                          + Add First Inventory Item
-                        </button>
-                      </div>
+                      <WaterDropEmptyState
+                        title="No inventory items found"
+                        description="Add raw materials like preforms, caps, or labels to monitor stock levels and reorder alerts."
+                        action={
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingInventoryItem(null);
+                              setShowInventoryModal(true);
+                            }}
+                            className="rounded-full bg-vibrant-aqua text-on-vibrant-aqua px-5 py-2 text-xs font-semibold hover:opacity-90 cursor-pointer"
+                          >
+                            + Add First Inventory Item
+                          </button>
+                        }
+                      />
                     )}
                   </div>
 
@@ -1839,9 +2250,9 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                       <span className="text-xs text-muted">{stockMovements.length} entries</span>
                     </div>
                     {stockMovements.length > 0 ? (
-                      <div className="overflow-x-auto">
+                      <div className="overflow-auto max-h-[380px]">
                         <table className="w-full text-left border-collapse">
-                          <thead>
+                          <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
                             <tr className="border-b border-border-subtle text-xs text-muted">
                               <th className="py-2.5 px-4 font-medium">Item</th>
                               <th className="py-2.5 px-4 font-medium">Type</th>
@@ -1855,12 +2266,18 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                               const inv = inventoryMap.get(m.inventoryItemId);
                               const isOut = m.movementType === 'out' || m.movementType === 'dispatch';
                               return (
-                                <tr key={m.id}>
+                                <tr key={m.id} className="hover:bg-light-aqua/20 transition-colors">
                                   <td className="py-2.5 px-4 font-medium text-deep-teal whitespace-nowrap">
                                     {inv ? `${inv.name} (${inv.skuCode})` : m.inventoryItemId}
                                   </td>
-                                  <td className="py-2.5 px-4 capitalize font-semibold whitespace-nowrap">
-                                    <span className={isOut ? 'text-warning' : 'text-success'}>
+                                  <td className="py-2.5 px-4 capitalize whitespace-nowrap">
+                                    <span
+                                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                                        isOut
+                                          ? 'bg-warning/10 text-warning border-warning/30'
+                                          : 'bg-success/10 text-success border-success/25'
+                                      }`}
+                                    >
                                       {m.movementType}
                                     </span>
                                   </td>
@@ -1886,9 +2303,11 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                         </table>
                       </div>
                     ) : (
-                      <p className="p-8 text-center text-xs text-muted">
-                        No stock movements logged yet. Receive a purchase or record stock in/usage above.
-                      </p>
+                      <WaterDropEmptyState
+                        compact
+                        title="No stock movements yet"
+                        description="Receive a purchase or record stock in/usage above to populate the history."
+                      />
                     )}
                   </div>
                 </>
@@ -2026,6 +2445,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               </div>
             </form>
           )}
+            </motion.div>
+          </AnimatePresence>
         </main>
       </div>
 

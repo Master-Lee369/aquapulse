@@ -12,6 +12,7 @@ import type {
   SubBrand,
 } from '../../types/aquapulse';
 import { formatInr, formatNumber } from '../../utils/gst';
+import { WaterDropEmptyState } from './WaterDropEmptyState';
 
 interface ReportsViewProps {
   isAccountAdmin: boolean;
@@ -401,10 +402,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
 
             {report.rows.length > 0 ? (
-              <div className="overflow-x-auto">
+              <div className="overflow-auto max-h-[540px]">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+                  <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                    <tr className="border-b border-border-subtle text-xs text-muted">
                       {report.columns.map((col) => (
                         <th
                           key={col.key}
@@ -419,7 +420,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-border-subtle text-sm">
                     {report.rows.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-mist/30 transition-colors">
+                      <tr key={idx} className="hover:bg-light-aqua/20 transition-colors">
                         {report.columns.map((col) => {
                           const raw = row[col.key];
                           const formatted =
@@ -449,9 +450,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </table>
               </div>
             ) : (
-              <div className="p-10 text-center text-sm text-muted">
-                No entries match this report filter and IST date range.
-              </div>
+              <WaterDropEmptyState
+                compact
+                title="No report entries"
+                description="No records match this report filter and IST date range."
+              />
             )}
           </div>
         </div>

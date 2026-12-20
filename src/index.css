@@ -248,6 +248,53 @@ html {
   will-change: transform, opacity;
 }
 
+@keyframes scrollDropletFall {
+  0% {
+    transform: translate3d(0, -14px, 0) scaleY(0.8);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  68% {
+    transform: translate3d(0, 12px, 0) scaleY(1.15);
+    opacity: 0.9;
+  }
+  74%, 100% {
+    transform: translate3d(0, 15px, 0) scaleY(0.25);
+    opacity: 0;
+  }
+}
+
+@keyframes scrollRipplePing {
+  0%, 64% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0;
+  }
+  72% {
+    transform: translate(-50%, -50%) scale(0.32);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.65);
+    opacity: 0;
+  }
+}
+
+.scroll-hint-droplet {
+  background: linear-gradient(180deg, rgba(198, 236, 235, 0.25) 0%, #c6eceb 65%, #ffffff 100%);
+  border-radius: 9999px / 65% 65% 35% 35%;
+  animation: scrollDropletFall 2.4s cubic-bezier(0.55, 0.06, 0.68, 0.19) infinite;
+  will-change: transform, opacity;
+}
+
+.scroll-hint-ripple {
+  border: 1px solid rgba(198, 236, 235, 0.78);
+  border-radius: 9999px;
+  animation: scrollRipplePing 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -261,13 +308,20 @@ html {
   .cta-ripple-ring,
   .footer-water-layer-1,
   .footer-water-layer-2,
-  .water-line-glint {
+  .water-line-glint,
+  .scroll-hint-droplet,
+  .scroll-hint-ripple {
     animation: none !important;
   }
   .water-droplet,
   .water-ripple-ring,
-  .water-line-glint {
+  .water-line-glint,
+  .scroll-hint-ripple {
     opacity: 0 !important;
+  }
+  .scroll-hint-droplet {
+    opacity: 0.85 !important;
+    transform: none !important;
   }
   .glass-bubble {
     opacity: 0.35 !important;
@@ -282,4 +336,5 @@ html {
     transform: none !important;
   }
 }
+
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { fetchAuditLogsApi } from '../../services/workspaceApi';
 import type { AuditLogRecord, AuditLogUserOption } from '../../types/aquapulse';
+import { WaterDropEmptyState } from './WaterDropEmptyState';
 
 interface AuditLogViewProps {
   isDemoMode: boolean;
@@ -182,10 +183,10 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ isDemoMode }) => {
         {loading && items.length === 0 ? (
           <div className="p-10 text-center text-sm text-muted">Loading audit entries...</div>
         ) : items.length > 0 ? (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[560px]">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-border-subtle text-xs text-muted bg-mist/40">
+              <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                <tr className="border-b border-border-subtle text-xs text-muted">
                   <th className="py-3 px-4 font-medium whitespace-nowrap">When (IST)</th>
                   <th className="py-3 px-4 font-medium whitespace-nowrap">Who</th>
                   <th className="py-3 px-4 font-medium whitespace-nowrap">IP Address</th>
@@ -196,7 +197,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ isDemoMode }) => {
               </thead>
               <tbody className="divide-y divide-border-subtle text-xs">
                 {items.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-mist/30 transition-colors align-top">
+                  <tr key={entry.id} className="hover:bg-light-aqua/20 transition-colors align-top">
                     <td className="py-3 px-4 font-mono whitespace-nowrap text-muted">
                       {formatKolkataDateTime(entry.createdAt)}
                     </td>
@@ -213,8 +214,10 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ isDemoMode }) => {
                       {entry.ipAddress || '-'}
                     </td>
                     <td className="py-3 px-4 max-w-xs">
-                      <p className="font-mono font-semibold text-deep-teal">{entry.action}</p>
-                      <p className="text-on-surface mt-0.5">{entry.summary}</p>
+                      <span className="inline-flex items-center rounded-full bg-light-aqua/45 border border-vibrant-aqua/25 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-deep-teal">
+                        {entry.action}
+                      </span>
+                      <p className="text-on-surface mt-1">{entry.summary}</p>
                     </td>
                     <td className="py-3 px-4 font-mono text-[11px] text-muted max-w-xs break-words">
                       {formatValuePairs(entry.oldValues)}
@@ -228,9 +231,10 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ isDemoMode }) => {
             </table>
           </div>
         ) : (
-          <div className="p-12 text-center text-sm text-muted">
-            No audit entries match the current filters.
-          </div>
+          <WaterDropEmptyState
+            title="No audit entries found"
+            description="No activity matches the selected user, action, or date range filters."
+          />
         )}
       </div>
     </div>

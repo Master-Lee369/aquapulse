@@ -1,49 +1,85 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { MotionConfig } from 'framer-motion';
-import { CtaRippleBand } from '../components/landing/CtaRippleBand';
-import { FeaturesBentoSection } from '../components/landing/FeaturesBentoSection';
 import { HeroSection } from '../components/landing/HeroSection';
-import { HowItWorksSection } from '../components/landing/HowItWorksSection';
-import { LandingFooter } from '../components/landing/LandingFooter';
 import { LandingNavbar } from '../components/landing/LandingNavbar';
-import { ProductSliderSection } from '../components/landing/ProductSliderSection';
-import { TestimonialSliderSection } from '../components/landing/TestimonialSliderSection';
 import { WaveDivider } from '../components/landing/WaveDivider';
+
+const FeaturesBentoSection = lazy(() =>
+  import('../components/landing/FeaturesBentoSection').then((m) => ({
+    default: m.FeaturesBentoSection,
+  }))
+);
+const HowItWorksSection = lazy(() =>
+  import('../components/landing/HowItWorksSection').then((m) => ({
+    default: m.HowItWorksSection,
+  }))
+);
+const ProductSliderSection = lazy(() =>
+  import('../components/landing/ProductSliderSection').then((m) => ({
+    default: m.ProductSliderSection,
+  }))
+);
+const TestimonialSliderSection = lazy(() =>
+  import('../components/landing/TestimonialSliderSection').then((m) => ({
+    default: m.TestimonialSliderSection,
+  }))
+);
+const CtaRippleBand = lazy(() =>
+  import('../components/landing/CtaRippleBand').then((m) => ({
+    default: m.CtaRippleBand,
+  }))
+);
+const LandingFooter = lazy(() =>
+  import('../components/landing/LandingFooter').then((m) => ({
+    default: m.LandingFooter,
+  }))
+);
 
 interface LandingPageProps {
   isAuthenticated: boolean;
   onEnterDemo?: () => void;
 }
 
+const SectionFallback: React.FC<{ dark?: boolean }> = ({ dark = false }) => (
+  <div
+    className={`w-full min-h-[240px] ${dark ? 'bg-[#005453]' : 'bg-[#E6EFEF]'}`}
+    aria-hidden="true"
+  />
+);
+
 export const LandingPage: React.FC<LandingPageProps> = ({ isAuthenticated, onEnterDemo }) => {
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-mist text-on-surface flex flex-col overflow-x-clip">
+      <div className="min-h-screen bg-[#E6EFEF] text-[#005453] flex flex-col overflow-x-clip">
         <LandingNavbar isAuthenticated={isAuthenticated} />
 
         <main className="flex-1">
           <HeroSection isAuthenticated={isAuthenticated} onEnterDemo={onEnterDemo} />
 
-          <FeaturesBentoSection />
+          <Suspense fallback={<SectionFallback />}>
+            <FeaturesBentoSection />
 
-          <WaveDivider topColor="#E6EFEF" bottomColor="#FFFFFF" crestColor="#C6ECEB" size="sm" />
+            <WaveDivider topColor="#E6EFEF" bottomColor="#FFFFFF" crestColor="#C6ECEB" size="sm" />
 
-          <HowItWorksSection />
+            <HowItWorksSection />
 
-          <WaveDivider topColor="#FFFFFF" bottomColor="#E6EFEF" crestColor="#C6ECEB" flip size="sm" />
+            <WaveDivider topColor="#FFFFFF" bottomColor="#E6EFEF" crestColor="#C6ECEB" flip size="sm" />
 
-          <ProductSliderSection />
+            <ProductSliderSection />
 
-          <WaveDivider topColor="#E6EFEF" bottomColor="#FFFFFF" crestColor="#C6ECEB" size="sm" />
+            <WaveDivider topColor="#E6EFEF" bottomColor="#FFFFFF" crestColor="#C6ECEB" size="sm" />
 
-          <TestimonialSliderSection />
+            <TestimonialSliderSection />
 
-          <WaveDivider topColor="#FFFFFF" bottomColor="#E6EFEF" crestColor="#C6ECEB" flip size="sm" />
+            <WaveDivider topColor="#FFFFFF" bottomColor="#E6EFEF" crestColor="#C6ECEB" flip size="sm" />
 
-          <CtaRippleBand isAuthenticated={isAuthenticated} />
+            <CtaRippleBand isAuthenticated={isAuthenticated} />
+          </Suspense>
         </main>
 
-        <LandingFooter />
+        <Suspense fallback={<SectionFallback dark />}>
+          <LandingFooter />
+        </Suspense>
       </div>
     </MotionConfig>
   );

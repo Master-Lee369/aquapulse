@@ -11,6 +11,7 @@ import type {
   ProductionBatch,
 } from '../../types/aquapulse';
 import { formatInr } from '../../utils/gst';
+import { WaterDropEmptyState } from './WaterDropEmptyState';
 
 interface NotificationsViewProps {
   isAccountAdmin: boolean;
@@ -334,9 +335,10 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             ))}
           </div>
         ) : (
-          <div className="p-12 text-center text-sm text-muted">
-            No notifications match this filter.
-          </div>
+          <WaterDropEmptyState
+            title="All caught up"
+            description="No notifications match this filter right now."
+          />
         )}
       </div>
     </div>
