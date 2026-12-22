@@ -79,8 +79,20 @@ export const LandingFooter: React.FC = () => {
       >
         {/* Subtle slow-moving water ambiance */}
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div className="footer-water-layer-1 absolute -top-24 -left-24 w-[520px] h-[360px] rounded-full bg-vibrant-aqua/20 blur-3xl" />
-          <div className="footer-water-layer-2 absolute -bottom-24 right-0 w-[560px] h-[380px] rounded-full bg-light-aqua/14 blur-3xl" />
+          <div
+            className="footer-water-layer-1 absolute -top-24 -left-24 w-[560px] h-[400px] rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(22,171,169,0.22) 0%, rgba(22,171,169,0) 70%)',
+            }}
+          />
+          <div
+            className="footer-water-layer-2 absolute -bottom-24 right-0 w-[600px] h-[420px] rounded-full"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(198,236,235,0.16) 0%, rgba(198,236,235,0) 70%)',
+            }}
+          />
         </div>
 
         <div className="relative z-10 max-w-[1200px] mx-auto px-6">

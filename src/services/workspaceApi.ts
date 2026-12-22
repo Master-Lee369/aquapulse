@@ -61,6 +61,14 @@ async function parseJsonOrThrow<T extends { ok?: boolean; error?: string }>(res:
   return payload;
 }
 
+async function timedFetch(url: string, init?: RequestInit): Promise<Response> {
+  const startedAt = performance.now();
+  const res = await fetch(url, init);
+  const elapsed = Math.round((performance.now() - startedAt) * 10) / 10;
+  console.info(`[DashboardTiming] ${url} -> ${res.status} (${elapsed}ms)`);
+  return res;
+}
+
 export async function fetchWorkspaceData(): Promise<{
   subBrands: SubBrand[];
   batches: ProductionBatch[];
@@ -68,10 +76,10 @@ export async function fetchWorkspaceData(): Promise<{
   payments: PaymentRecord[];
 }> {
   const [sbRes, prodRes, invRes, payRes] = await Promise.all([
-    fetch('/api/sub-brands', { credentials: 'include' }),
-    fetch('/api/production-records', { credentials: 'include' }),
-    fetch('/api/invoices', { credentials: 'include' }),
-    fetch('/api/payments', { credentials: 'include' }),
+    timedFetch('/api/sub-brands', { credentials: 'include' }),
+    timedFetch('/api/production-records', { credentials: 'include' }),
+    timedFetch('/api/invoices', { credentials: 'include' }),
+    timedFetch('/api/payments', { credentials: 'include' }),
   ]);
 
   const [sbData, prodData, invData, payData] = await Promise.all([
@@ -291,9 +299,9 @@ export async function fetchAdminOpsData(): Promise<{
   stockMovements: StockMovementRecord[];
 }> {
   const [purRes, invItemsRes, movRes] = await Promise.all([
-    fetch('/api/purchases', { credentials: 'include' }),
-    fetch('/api/inventory', { credentials: 'include' }),
-    fetch('/api/inventory/movements', { credentials: 'include' }),
+    timedFetch('/api/purchases', { credentials: 'include' }),
+    timedFetch('/api/inventory', { credentials: 'include' }),
+    timedFetch('/api/inventory/movements', { credentials: 'include' }),
   ]);
 
   const [purData, invItemsData, movData] = await Promise.all([
@@ -458,7 +466,7 @@ export async function recordStockMovementApi(
 
 export async function fetchDashboardApi(subBrandId?: string | null): Promise<DashboardData> {
   const qs = subBrandId ? `?subBrandId=${encodeURIComponent(subBrandId)}` : '';
-  const res = await fetch(`/api/dashboard${qs}`, { credentials: 'include' });
+  const res = await timedFetch(`/api/dashboard${qs}`, { credentials: 'include' });
   const payload = await parseJsonOrThrow<{
     ok: boolean;
     scope: 'admin' | 'sub_brand_owner';
@@ -548,7 +556,7 @@ export async function fetchNotificationsApi(params?: {
   if (params?.type && params.type !== 'all') sp.set('type', params.type);
   if (params?.unreadOnly) sp.set('unreadOnly', 'true');
   const qs = sp.toString();
-  const res = await fetch(`/api/notifications${qs ? `?${qs}` : ''}`, {
+  const res = await timedFetch(`/api/notifications${qs ? `?${qs}` : ''}`, {
     credentials: 'include',
   });
   const payload = await parseJsonOrThrow<{

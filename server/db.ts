@@ -21,6 +21,8 @@ export async function connectToMongo(): Promise<void> {
     connectionPromise = mongoose
       .connect(uri, {
         serverSelectionTimeoutMS: 8000,
+        maxPoolSize: 10,
+        minPoolSize: 2,
       })
       .then((conn) => {
         lastConnectionError = null;

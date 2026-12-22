@@ -78,6 +78,7 @@ const stockMovementSchema = new Schema<IStockMovement>(
 );
 
 stockMovementSchema.index({ companyId: 1, subBrandId: 1 });
+stockMovementSchema.index({ companyId: 1, createdAt: -1 });
 
 export const StockMovement =
   mongoose.models.StockMovement || mongoose.model<IStockMovement>('StockMovement', stockMovementSchema);

@@ -70,7 +70,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
     <RefractiveBackdrop>
       <section
         aria-label="Register bottling plant"
-        className="relative z-10 w-full max-w-2xl rounded-panel bg-surface/92 backdrop-blur-2xl border border-on-deep-teal/50 p-8 shadow-2xl space-y-6"
+        className="relative z-10 w-full max-w-2xl rounded-panel bg-surface/96 border border-on-deep-teal/50 p-8 shadow-xl space-y-6"
       >
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border-subtle pb-5">
           <div className="space-y-1">

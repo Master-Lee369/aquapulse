@@ -40,7 +40,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthSuccess, onEnterDemo
     <RefractiveBackdrop>
       <section
         aria-label="Sign in"
-        className="relative z-10 w-full max-w-md rounded-panel bg-surface/90 backdrop-blur-2xl border border-on-deep-teal/50 p-8 shadow-2xl space-y-8"
+        className="relative z-10 w-full max-w-md rounded-panel bg-surface/96 border border-on-deep-teal/50 p-8 shadow-xl space-y-8"
       >
         <header className="space-y-4 text-center flex flex-col items-center">
           <Link to="/landing" className="inline-flex items-center focus-visible:outline-2 focus-visible:outline-deep-teal rounded-md">

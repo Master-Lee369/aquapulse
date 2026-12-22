@@ -284,6 +284,8 @@ productionRecordSchema.pre('findOneAndUpdate', recomputeOnUpdate);
 productionRecordSchema.pre('updateOne', recomputeOnUpdate);
 
 productionRecordSchema.index({ companyId: 1, subBrandId: 1 });
+productionRecordSchema.index({ companyId: 1, productionDate: -1 });
+productionRecordSchema.index({ companyId: 1, subBrandId: 1, productionDate: -1 });
 
 export const ProductionRecord =
   mongoose.models.ProductionRecord ||

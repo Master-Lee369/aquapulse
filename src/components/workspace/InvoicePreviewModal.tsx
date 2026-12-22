@@ -17,7 +17,7 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-deep-teal-deepest/50 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-deep-teal-deepest/60 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="invoice-preview-title"

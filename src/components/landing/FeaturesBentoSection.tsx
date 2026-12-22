@@ -11,8 +11,8 @@ import {
 import packagingFlatlayImg from '../../assets/images/aquapulse_packaging_flatlay_1797496597733.jpg';
 
 const cardTransition = (index: number, reduced: boolean | null) => ({
-  duration: reduced ? 0 : 0.5,
-  delay: reduced ? 0 : index * 0.06,
+  duration: reduced ? 0 : 0.25,
+  delay: reduced ? 0 : Math.min(index * 0.04, 0.16),
   ease: [0.16, 1, 0.3, 1] as const,
 });
 
@@ -21,14 +21,14 @@ export const FeaturesBentoSection: React.FC = () => {
   const [imgErr, setImgErr] = useState(false);
 
   const motionProps = (index: number) => ({
-    initial: prefersReducedMotion ? false : { opacity: 0, y: 22 },
+    initial: prefersReducedMotion ? false : { opacity: 0.6, y: 16 },
     whileInView: { opacity: 1, y: 0 },
-    viewport: { once: true, amount: 'some' as const },
+    viewport: { once: true, margin: '300px 0px', amount: 'some' as const },
     transition: cardTransition(index, prefersReducedMotion),
   });
 
   const glassCardBase =
-    'group relative rounded-panel bg-surface/82 backdrop-blur-xl border border-white/85 shadow-[0_14px_38px_rgba(0,84,83,0.06)] hover:shadow-[0_22px_50px_rgba(0,84,83,0.12)] hover:-translate-y-1.5 transition-all duration-300';
+    'group relative rounded-panel bg-surface/96 border border-white shadow-[0_2px_8px_rgba(0,84,83,0.07)] hover:-translate-y-1 transition-transform duration-200';
 
   return (
     <section id="features" className="bg-mist py-16 lg:py-24 scroll-mt-20">
@@ -80,9 +80,12 @@ export const FeaturesBentoSection: React.FC = () => {
                   src={packagingFlatlayImg}
                   alt="Organized bottling caps, labels, and cartons ready for production shifts"
                   loading="lazy"
+                  decoding="async"
+                  width={450}
+                  height={336}
                   referrerPolicy="no-referrer"
                   onError={() => setImgErr(true)}
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-light-aqua to-mist text-deep-teal">

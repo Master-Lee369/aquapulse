@@ -75,9 +75,7 @@
   animation: floatReverse 18s ease-in-out infinite;
 }
 
-html {
-  scroll-behavior: smooth;
-}
+/* Native scrolling only */
 
 @keyframes heroGradientShift {
   0%, 100% {
@@ -155,7 +153,6 @@ html {
   border: 1px solid rgba(198, 236, 235, 0.34);
   box-shadow: inset 0 -6px 14px rgba(0, 84, 83, 0.22), 0 8px 24px rgba(0, 55, 54, 0.18);
   animation: waterBubbleRise var(--bubble-duration, 16s) ease-in-out var(--bubble-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .bubble-pos-1 { left: 8%; bottom: -8%; width: 72px; height: 72px; --bubble-duration: 19s; --bubble-delay: 0s; --drift-x: 24px; }
@@ -170,14 +167,12 @@ html {
   background: linear-gradient(180deg, rgba(198, 236, 235, 0.05) 0%, rgba(198, 236, 235, 0.75) 70%, rgba(255, 255, 255, 0.95) 100%);
   border-radius: 9999px / 65% 65% 35% 35%;
   animation: dropletFall var(--drop-duration, 4.8s) cubic-bezier(0.55, 0.06, 0.68, 0.19) var(--drop-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .water-ripple-ring {
   border: 1px solid rgba(198, 236, 235, 0.58);
   border-radius: 9999px;
   animation: rippleExpand var(--drop-duration, 4.8s) cubic-bezier(0.16, 1, 0.3, 1) var(--drop-delay, 0s) infinite;
-  will-change: transform, opacity;
 }
 
 .droplet-pos-1 { left: 16%; --drop-duration: 4.8s; --drop-delay: 0s; }
@@ -226,7 +221,6 @@ html {
   border: 1.5px solid rgba(198, 236, 235, 0.38);
   border-radius: 9999px;
   animation: ctaRipplePulse 7.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-  will-change: transform, opacity;
 }
 
 .cta-ripple-delay-1 { animation-delay: 0s; }
@@ -235,17 +229,14 @@ html {
 
 .footer-water-layer-1 {
   animation: footerWaterDrift 20s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 .footer-water-layer-2 {
   animation: footerWaterDrift 26s ease-in-out -8s infinite reverse;
-  will-change: transform, opacity;
 }
 
 .water-line-glint {
   animation: waterLineFlow 3.4s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 @keyframes scrollDropletFall {
@@ -285,20 +276,80 @@ html {
   background: linear-gradient(180deg, rgba(198, 236, 235, 0.25) 0%, #c6eceb 65%, #ffffff 100%);
   border-radius: 9999px / 65% 65% 35% 35%;
   animation: scrollDropletFall 2.4s cubic-bezier(0.55, 0.06, 0.68, 0.19) infinite;
-  will-change: transform, opacity;
 }
 
 .scroll-hint-ripple {
   border: 1px solid rgba(198, 236, 235, 0.78);
   border-radius: 9999px;
   animation: scrollRipplePing 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-  will-change: transform, opacity;
 }
+
+@keyframes heroWaterlineRipple {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+.hero-waterline-ring {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 50%;
+  animation: heroWaterlineRipple 6s ease-out infinite;
+  pointer-events: none;
+}
+
+.hero-ring-1 { animation-delay: 0s; }
+.hero-ring-2 { animation-delay: 2s; }
+.hero-ring-3 { animation-delay: 4s; }
+
+.hero-stage[data-hero-visible="false"] .hero-waterline-ring {
+  animation-play-state: paused;
+}
+
+/* Pause decorative animations and hover hit-testing while scrolling */
+html.scrolling .hero-waterline-ring,
+html.scrolling .bubble-float-1,
+html.scrolling .bubble-float-2,
+html.scrolling .glass-bubble,
+html.scrolling .water-droplet,
+html.scrolling .water-ripple-ring,
+html.scrolling .cta-ripple-ring,
+html.scrolling .footer-water-layer-1,
+html.scrolling .footer-water-layer-2,
+html.scrolling .water-line-glint,
+html.scrolling .scroll-hint-droplet,
+html.scrolling .scroll-hint-ripple {
+  animation-play-state: paused !important;
+}
+
+html.scrolling .below-fold-section {
+  pointer-events: none;
+}
+
+.below-fold-section {
+  content-visibility: auto;
+}
+.below-fold-features { contain-intrinsic-size: auto 840px; }
+.below-fold-how { contain-intrinsic-size: auto 660px; }
+.below-fold-products { contain-intrinsic-size: auto 640px; }
+.below-fold-testimonials { contain-intrinsic-size: auto 520px; }
+.below-fold-cta { contain-intrinsic-size: auto 440px; }
+.below-fold-footer { contain-intrinsic-size: auto 480px; }
 
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
+  .hero-waterline-ring,
   .bubble-float-1,
   .bubble-float-2,
   .hero-gradient-bg,
@@ -312,6 +363,9 @@ html {
   .scroll-hint-droplet,
   .scroll-hint-ripple {
     animation: none !important;
+  }
+  .hero-waterline-ring {
+    display: none !important;
   }
   .water-droplet,
   .water-ripple-ring,

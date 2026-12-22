@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   BarChart3,
@@ -22,11 +22,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AquaPulseLogo } from '../components/AquaPulseLogo';
-import { AuditLogView } from '../components/workspace/AuditLogView';
-import { DashboardOverview } from '../components/workspace/DashboardOverview';
 import { InvoicePreviewModal } from '../components/workspace/InvoicePreviewModal';
-import { NotificationsView } from '../components/workspace/NotificationsView';
-import { ReportsView } from '../components/workspace/ReportsView';
 import { WaterDropEmptyState } from '../components/workspace/WaterDropEmptyState';
 import {
   AddBatchModal,
@@ -85,6 +81,39 @@ import type {
   UserRole,
 } from '../types/aquapulse';
 import { formatInr, formatNumber, GSTIN_REGEX, PACKAGED_WATER_HSN } from '../utils/gst';
+
+const DashboardOverview = lazy(() =>
+  import('../components/workspace/DashboardOverview').then((m) => ({
+    default: m.DashboardOverview,
+  }))
+);
+const ReportsView = lazy(() =>
+  import('../components/workspace/ReportsView').then((m) => ({
+    default: m.ReportsView,
+  }))
+);
+const NotificationsView = lazy(() =>
+  import('../components/workspace/NotificationsView').then((m) => ({
+    default: m.NotificationsView,
+  }))
+);
+const AuditLogView = lazy(() =>
+  import('../components/workspace/AuditLogView').then((m) => ({
+    default: m.AuditLogView,
+  }))
+);
+
+const WorkspaceTabFallback: React.FC = () => (
+  <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading view">
+    <div className="h-28 rounded-panel bg-surface border border-border-subtle" />
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="h-24 rounded-card bg-surface border border-border-subtle" />
+      <div className="h-24 rounded-card bg-surface border border-border-subtle" />
+      <div className="h-24 rounded-card bg-surface border border-border-subtle" />
+      <div className="h-24 rounded-card bg-surface border border-border-subtle" />
+    </div>
+  </div>
+);
 
 type NavTab =
   | 'overview'
@@ -815,7 +844,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: prefersReducedMotion ? 0 : 0.2 }}
-              className="fixed inset-0 bg-deep-teal-deepest/45 backdrop-blur-[2px]"
+              className="fixed inset-0 bg-deep-teal-deepest/45"
               onClick={() => setMobileNavOpen(false)}
             />
             <motion.aside
@@ -885,7 +914,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
       <div className="flex-1 min-w-0 flex flex-col">
         <header
           ref={topBarRef}
-          className="sticky top-0 z-30 bg-surface/88 backdrop-blur-xl border-b border-border-subtle/80 shadow-[0_4px_20px_rgba(0,84,83,0.04)] px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4"
+          className="sticky top-0 z-30 bg-surface/95 border-b border-border-subtle/80 shadow-[0_2px_10px_rgba(0,84,83,0.05)] px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4"
         >
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -1276,12 +1305,6 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             </div>
           )}
 
-          {loadingData && subBrands.length === 0 && batches.length === 0 && invoices.length === 0 && (
-            <div className="rounded-panel bg-surface border border-border-subtle p-8 text-center text-sm text-muted">
-              Loading bottling plant records from MongoDB Atlas...
-            </div>
-          )}
-
           {/* Empty Onboarding Banner when no sub-brands/batches exist */}
           {!loadingData && !loadError && subBrands.length === 0 && (
             <div className="rounded-panel bg-surface border border-border-subtle p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
@@ -1328,20 +1351,22 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
             >
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
-            <DashboardOverview
-              dashboard={effectiveDashboard}
-              loading={loadingData}
-              error={loadError}
-              onRetry={onRefreshWorkspace}
-              scopedBatches={scopedBatches}
-              onViewProduction={() => setActiveTab('production')}
-              onViewInventory={canEdit ? () => setActiveTab('inventory') : undefined}
-              showAdminOpsCards={canEdit}
-              isDemoMode={isDemoMode}
-              userName={profile.displayName}
-              companyName={company.name}
-              isSubBrandView={isSubBrandView}
-            />
+            <Suspense fallback={<WorkspaceTabFallback />}>
+              <DashboardOverview
+                dashboard={effectiveDashboard}
+                loading={loadingData}
+                error={loadError}
+                onRetry={onRefreshWorkspace}
+                scopedBatches={scopedBatches}
+                onViewProduction={() => setActiveTab('production')}
+                onViewInventory={canEdit ? () => setActiveTab('inventory') : undefined}
+                showAdminOpsCards={canEdit}
+                isDemoMode={isDemoMode}
+                userName={profile.displayName}
+                companyName={company.name}
+                isSubBrandView={isSubBrandView}
+              />
+            </Suspense>
           )}
 
           {/* PRODUCTION & QC TAB */}
@@ -1382,7 +1407,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               {filteredBatches.length > 0 ? (
                 <div className="overflow-auto max-h-[540px]">
                   <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                    <thead className="sticky top-0 z-10 bg-mist">
                       <tr className="border-b border-border-subtle text-xs text-muted">
                         <th className="py-3 px-4 font-medium">Batch Code</th>
                         <th className="py-3 px-4 font-medium">Sub-Brand / SKU</th>
@@ -1555,7 +1580,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   </div>
                   <div className="overflow-auto max-h-[360px]">
                     <table className="w-full text-left border-collapse">
-                      <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                      <thead className="sticky top-0 z-10 bg-mist">
                         <tr className="border-b border-border-subtle text-xs text-muted">
                           <th className="py-2.5 px-4 font-medium">Reference</th>
                           <th className="py-2.5 px-4 font-medium">Mode</th>
@@ -1768,7 +1793,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
               {filteredInvoices.length > 0 ? (
                 <div className="overflow-auto max-h-[540px]">
                   <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                    <thead className="sticky top-0 z-10 bg-mist">
                       <tr className="border-b border-border-subtle text-xs text-muted">
                         <th className="py-3 px-4 font-medium">Invoice #</th>
                         <th className="py-3 px-4 font-medium">Buyer &amp; GSTIN</th>
@@ -1965,7 +1990,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                   {filteredPurchases.length > 0 ? (
                     <div className="overflow-auto max-h-[540px]">
                       <table className="w-full text-left border-collapse">
-                        <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                        <thead className="sticky top-0 z-10 bg-mist">
                           <tr className="border-b border-border-subtle text-xs text-muted">
                             <th className="py-3 px-4 font-medium">Date / Bill #</th>
                             <th className="py-3 px-4 font-medium">Supplier</th>
@@ -2143,7 +2168,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                     {filteredInventory.length > 0 ? (
                       <div className="overflow-auto max-h-[540px]">
                         <table className="w-full text-left border-collapse">
-                          <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                          <thead className="sticky top-0 z-10 bg-mist">
                             <tr className="border-b border-border-subtle text-xs text-muted">
                               <th className="py-3 px-4 font-medium">SKU</th>
                               <th className="py-3 px-4 font-medium">Item Name</th>
@@ -2252,7 +2277,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
                     {stockMovements.length > 0 ? (
                       <div className="overflow-auto max-h-[380px]">
                         <table className="w-full text-left border-collapse">
-                          <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+                          <thead className="sticky top-0 z-10 bg-mist">
                             <tr className="border-b border-border-subtle text-xs text-muted">
                               <th className="py-2.5 px-4 font-medium">Item</th>
                               <th className="py-2.5 px-4 font-medium">Type</th>
@@ -2317,28 +2342,36 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({
 
           {/* REPORTS TAB */}
           {activeTab === 'reports' && (
-            <ReportsView
-              isAccountAdmin={isAccountAdmin}
-              isSubBrandView={isSubBrandView}
-              ownerSubBrandId={activeSubBrandId || profile.subBrandId || null}
-              subBrands={scopedSubBrands}
-              isDemoMode={isDemoMode}
-            />
+            <Suspense fallback={<WorkspaceTabFallback />}>
+              <ReportsView
+                isAccountAdmin={isAccountAdmin}
+                isSubBrandView={isSubBrandView}
+                ownerSubBrandId={activeSubBrandId || profile.subBrandId || null}
+                subBrands={scopedSubBrands}
+                isDemoMode={isDemoMode}
+              />
+            </Suspense>
           )}
 
           {/* NOTIFICATIONS TAB */}
           {activeTab === 'notifications' && (
-            <NotificationsView
-              isAccountAdmin={isAccountAdmin}
-              isSubBrandView={isSubBrandView}
-              batches={scopedBatches}
-              isDemoMode={isDemoMode}
-              onNotificationsChanged={onNotificationsChange}
-            />
+            <Suspense fallback={<WorkspaceTabFallback />}>
+              <NotificationsView
+                isAccountAdmin={isAccountAdmin}
+                isSubBrandView={isSubBrandView}
+                batches={scopedBatches}
+                isDemoMode={isDemoMode}
+                onNotificationsChanged={onNotificationsChange}
+              />
+            </Suspense>
           )}
 
           {/* AUDIT LOG TAB (Admin Only) */}
-          {activeTab === 'auditlog' && canEdit && <AuditLogView isDemoMode={isDemoMode} />}
+          {activeTab === 'auditlog' && canEdit && (
+            <Suspense fallback={<WorkspaceTabFallback />}>
+              <AuditLogView isDemoMode={isDemoMode} />
+            </Suspense>
+          )}
 
           {/* SETTINGS TAB */}
           {activeTab === 'settings' && !isSubBrandView && (

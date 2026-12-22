@@ -14,19 +14,31 @@ export const CtaRippleBand: React.FC<CtaRippleBandProps> = ({ isAuthenticated })
     <section id="pricing" className="bg-mist py-16 lg:py-24 scroll-mt-20">
       <div className="max-w-[1200px] mx-auto px-6">
         <motion.div
-          initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
+          initial={prefersReducedMotion ? false : { opacity: 0.6, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 'some' }}
-          transition={{ duration: prefersReducedMotion ? 0 : 0.55, ease: [0.16, 1, 0.3, 1] }}
-          className="relative overflow-hidden rounded-panel bg-gradient-to-br from-[#005453] via-[#066968] to-[#16ABA9] px-8 py-14 sm:px-14 sm:py-16 lg:py-20 text-white shadow-[0_24px_60px_rgba(0,84,83,0.18)]"
+          viewport={{ once: true, margin: '300px 0px', amount: 'some' }}
+          transition={{ duration: prefersReducedMotion ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
+          className="relative overflow-hidden rounded-panel bg-gradient-to-br from-[#005453] via-[#066968] to-[#16ABA9] px-8 py-14 sm:px-14 sm:py-16 lg:py-20 text-white shadow-[0_6px_20px_rgba(0,84,83,0.14)]"
         >
           {/* Animated concentric water ripple rings */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
             <span className="cta-ripple-ring cta-ripple-delay-1 absolute left-1/2 top-1/2 w-[320px] h-[320px]" />
             <span className="cta-ripple-ring cta-ripple-delay-2 absolute left-1/2 top-1/2 w-[320px] h-[320px]" />
             <span className="cta-ripple-ring cta-ripple-delay-3 absolute left-1/2 top-1/2 w-[320px] h-[320px]" />
-            <div className="absolute -top-24 -right-20 w-[340px] h-[340px] rounded-full bg-light-aqua/18 blur-3xl" />
-            <div className="absolute -bottom-24 -left-20 w-[300px] h-[300px] rounded-full bg-[#00201F]/35 blur-3xl" />
+            <div
+              className="absolute -top-24 -right-20 w-[400px] h-[400px] rounded-full"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(198,236,235,0.22) 0%, rgba(198,236,235,0) 70%)',
+              }}
+            />
+            <div
+              className="absolute -bottom-24 -left-20 w-[360px] h-[360px] rounded-full"
+              style={{
+                background:
+                  'radial-gradient(circle, rgba(0,32,31,0.34) 0%, rgba(0,32,31,0) 70%)',
+              }}
+            />
           </div>
 
           <div className="relative z-10 max-w-2xl mx-auto text-center space-y-6">
@@ -55,7 +67,7 @@ export const CtaRippleBand: React.FC<CtaRippleBandProps> = ({ isAuthenticated })
               {!isAuthenticated && (
                 <Link
                   to="/"
-                  className="inline-flex items-center justify-center rounded-full border border-light-aqua/55 bg-white/10 backdrop-blur-md text-white px-7 py-3.5 text-sm font-semibold whitespace-nowrap hover:bg-white/18 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                  className="inline-flex items-center justify-center rounded-full border border-light-aqua/55 bg-white/12 text-white px-7 py-3.5 text-sm font-semibold whitespace-nowrap hover:bg-white/20 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 >
                   Login
                 </Link>

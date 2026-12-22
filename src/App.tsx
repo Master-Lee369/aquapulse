@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './pages/LandingPage';
-import { LoginPage } from './pages/LoginPage';
-import { RegistrationPage } from './pages/RegistrationPage';
-import { WorkspacePage } from './pages/WorkspacePage';
 import { fetchCurrentSession, logoutSession } from './services/authApi';
+
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const RegistrationPage = lazy(() =>
+  import('./pages/RegistrationPage').then((m) => ({ default: m.RegistrationPage }))
+);
+const WorkspacePage = lazy(() =>
+  import('./pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }))
+);
 import {
   fetchAdminOpsData,
   fetchDashboardApi,
@@ -334,7 +341,7 @@ function AppRoutes() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-deep-teal via-deep-teal-dark to-vibrant-aqua flex items-center justify-center p-6">
-        <div className="rounded-panel bg-surface/90 backdrop-blur-2xl px-8 py-6 text-center space-y-2 shadow-2xl">
+        <div className="rounded-panel bg-surface/96 px-8 py-6 text-center space-y-2 shadow-xl">
           <p className="font-headline text-lg font-semibold text-deep-teal">AquaPulse</p>
           <p className="text-xs text-muted">Loading bottling plant workspace...</p>
         </div>
@@ -343,7 +350,14 @@ function AppRoutes() {
   }
 
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#E6EFEF] flex items-center justify-center p-6">
+          <div className="w-8 h-8 rounded-full border-2 border-[#C6ECEB] border-t-[#005453] animate-spin" aria-label="Loading" />
+        </div>
+      }
+    >
+      <Routes>
       <Route
         path="/"
         element={
@@ -492,7 +506,8 @@ function AppRoutes() {
         }
       />
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 

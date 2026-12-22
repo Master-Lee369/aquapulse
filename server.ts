@@ -1,9 +1,11 @@
 import 'dotenv/config';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import zlib from 'zlib';
 import { createServer as createViteServer } from 'vite';
 import mongoose from 'mongoose';
 import { connectToMongo, getMongoStatus } from './server/db.ts';
@@ -44,6 +46,49 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
 
   app.set('trust proxy', 1);
+  // Skip compression for Range requests and already-compressed binary media (images/fonts)
+  const shouldSkipCompression = (req: express.Request, res: express.Response) => {
+    if (req.headers.range) return true;
+    const reqPath = req.path.toLowerCase();
+    if (/\.(jpg|jpeg|png|gif|webp|avif|woff2?)$/i.test(reqPath)) return true;
+    return !compression.filter(req, res);
+  };
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => !shouldSkipCompression(req, res),
+      // Prefer Node built-in brotli when client advertises Accept-Encoding: br
+      brotli: { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } },
+    } as compression.CompressionOptions)
+  );
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
+    const startedAt = performance.now();
+    const originalEnd = res.end.bind(res);
+    res.end = ((...args: Parameters<typeof originalEnd>) => {
+      const durationMs = Math.round((performance.now() - startedAt) * 10) / 10;
+      if (!res.headersSent) {
+        res.setHeader('Server-Timing', `api;dur=${durationMs}`);
+      }
+      if (
+        req.path === '/api/dashboard' ||
+        req.path === '/api/sub-brands' ||
+        req.path === '/api/production-records' ||
+        req.path === '/api/invoices' ||
+        req.path === '/api/payments' ||
+        req.path === '/api/purchases' ||
+        req.path === '/api/inventory' ||
+        req.path === '/api/notifications'
+      ) {
+        console.log(`[API Timing] ${req.method} ${req.path} ${res.statusCode} - ${durationMs}ms`);
+      }
+      return originalEnd(...args);
+    }) as typeof res.end;
+    next();
+  });
   app.use(
     express.json({
       limit: '1mb',
@@ -302,6 +347,23 @@ async function startServer() {
     }
   );
 
+  const setMediaHeaders = (res: express.Response) => {
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+  };
+
+  // Serve /images and uploaded /assets/aistudio with 7-day cache in all modes
+  const publicDir = path.resolve(__dirname, 'public');
+  app.use(
+    '/images',
+    express.static(path.join(publicDir, 'images'), { setHeaders: setMediaHeaders })
+  );
+  app.use(
+    '/assets/aistudio',
+    express.static(path.join(publicDir, 'assets/aistudio'), {
+      setHeaders: setMediaHeaders,
+    })
+  );
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -310,10 +372,34 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        acceptRanges: true,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.split(path.sep).join('/');
+          const ext = path.extname(filePath).toLowerCase();
+          if (
+            normalized.includes('/assets/aistudio/') ||
+            normalized.includes('/images/') ||
+            /\.(jpg|jpeg|png|gif|webp|avif)$/i.test(ext)
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=604800');
+            return;
+          }
+          if (normalized.includes('/assets/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            return;
+          }
+          if (ext === '.html') {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-cache');
         return res.sendFile(indexHtml);
       }
       return res.status(404).send('Build output not found.');

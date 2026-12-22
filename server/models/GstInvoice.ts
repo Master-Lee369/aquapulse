@@ -150,6 +150,8 @@ const gstInvoiceSchema = new Schema<IGstInvoice>(
 );
 
 gstInvoiceSchema.index({ companyId: 1, subBrandId: 1 });
+gstInvoiceSchema.index({ companyId: 1, subBrandId: 1, createdAt: -1 });
+gstInvoiceSchema.index({ companyId: 1, status: 1 });
 
 export const GstInvoice =
   mongoose.models.GstInvoice || mongoose.model<IGstInvoice>('GstInvoice', gstInvoiceSchema);

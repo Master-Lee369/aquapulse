@@ -185,7 +185,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ isDemoMode }) => {
         ) : items.length > 0 ? (
           <div className="overflow-auto max-h-[560px]">
             <table className="w-full text-left border-collapse">
-              <thead className="sticky top-0 z-10 bg-mist/95 backdrop-blur-sm">
+              <thead className="sticky top-0 z-10 bg-mist">
                 <tr className="border-b border-border-subtle text-xs text-muted">
                   <th className="py-3 px-4 font-medium whitespace-nowrap">When (IST)</th>
                   <th className="py-3 px-4 font-medium whitespace-nowrap">Who</th>

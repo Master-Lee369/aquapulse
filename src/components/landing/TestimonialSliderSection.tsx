@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Quote } from 'lucide-react';
 
@@ -43,9 +43,25 @@ const TESTIMONIALS: TestimonialItem[] = [
 
 export const TestimonialSliderSection: React.FC = () => {
   const prefersReducedMotion = useReducedMotion();
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [index, setIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [paused, setPaused] = useState(false);
+  const [inView, setInView] = useState(false);
+
+  useEffect(() => {
+    const node = sectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => setInView(Boolean(entries[0]?.isIntersecting)),
+      { threshold: 0.1 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const goTo = (nextIdx: number, dir?: number) => {
     const wrapped = (nextIdx + TESTIMONIALS.length) % TESTIMONIALS.length;
@@ -54,13 +70,13 @@ export const TestimonialSliderSection: React.FC = () => {
   };
 
   useEffect(() => {
-    if (prefersReducedMotion || paused) return;
+    if (prefersReducedMotion || paused || !inView) return;
     const timer = window.setInterval(() => {
       setDirection(1);
       setIndex((prev) => (prev + 1) % TESTIMONIALS.length);
     }, 6400);
     return () => window.clearInterval(timer);
-  }, [prefersReducedMotion, paused]);
+  }, [prefersReducedMotion, paused, inView]);
 
   const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
     if (info.offset.x < -50 || info.velocity.x < -300) {
@@ -74,6 +90,7 @@ export const TestimonialSliderSection: React.FC = () => {
 
   return (
     <section
+      ref={sectionRef}
       aria-label="Customer stories"
       className="bg-surface py-16 lg:py-24 overflow-x-clip"
       onMouseEnter={() => setPaused(true)}
@@ -101,10 +118,10 @@ export const TestimonialSliderSection: React.FC = () => {
             <motion.blockquote
               key={current.id}
               custom={direction}
-              initial={prefersReducedMotion ? false : { opacity: 0, x: direction > 0 ? 30 : -30 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={prefersReducedMotion ? undefined : { opacity: 0, x: direction > 0 ? -30 : 30 }}
-              transition={{ duration: prefersReducedMotion ? 0 : 0.34, ease: [0.16, 1, 0.3, 1] }}
+              initial={prefersReducedMotion ? false : { x: direction > 0 ? 28 : -28 }}
+              animate={{ x: 0 }}
+              exit={prefersReducedMotion ? undefined : { x: direction > 0 ? -28 : 28 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
               drag="x"
               dragConstraints={{ left: 0, right: 0 }}
               dragElastic={0.18}
@@ -142,7 +159,7 @@ export const TestimonialSliderSection: React.FC = () => {
                   onClick={() => goTo(idx)}
                   aria-label={`Read quote from ${item.name}`}
                   aria-current={active ? 'true' : undefined}
-                  className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vibrant-aqua ${
+                  className={`h-2.5 rounded-full transition-[width,background-color] duration-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vibrant-aqua ${
                     active ? 'w-8 bg-deep-teal' : 'w-2.5 bg-deep-teal/25 hover:bg-deep-teal/50'
                   }`}
                 />

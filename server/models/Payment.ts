@@ -106,6 +106,8 @@ const paymentSchema = new Schema<IPayment>(
 );
 
 paymentSchema.index({ companyId: 1, subBrandId: 1 });
+paymentSchema.index({ companyId: 1, status: 1, paidAt: -1 });
+paymentSchema.index({ companyId: 1, subBrandId: 1, status: 1, paidAt: -1 });
 paymentSchema.index(
   { razorpayOrderId: 1 },
   {

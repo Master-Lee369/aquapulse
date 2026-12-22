@@ -25,15 +25,15 @@ export const RefractiveBackdrop: React.FC<RefractiveBackdropProps> = ({ children
 
       {/* Slow-Moving Organic Glass Bubbles */}
       <div
-        className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full border border-light-aqua/30 bg-light-aqua/10 backdrop-blur-md bubble-float-1"
+        className="pointer-events-none absolute -top-24 -left-24 w-96 h-96 rounded-full border border-light-aqua/30 bg-light-aqua/10 bubble-float-1"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute -bottom-28 -right-20 w-[440px] h-[440px] rounded-full border border-on-deep-teal/25 bg-vibrant-aqua/20 backdrop-blur-md bubble-float-2"
+        className="pointer-events-none absolute -bottom-28 -right-20 w-[440px] h-[440px] rounded-full border border-on-deep-teal/25 bg-vibrant-aqua/20 bubble-float-2"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute top-1/4 right-1/4 w-36 h-36 rounded-full border border-on-deep-teal/20 bg-on-deep-teal/10 backdrop-blur-sm bubble-float-1"
+        className="pointer-events-none absolute top-1/4 right-1/4 w-36 h-36 rounded-full border border-on-deep-teal/20 bg-on-deep-teal/10 bubble-float-1"
         aria-hidden="true"
       />
 

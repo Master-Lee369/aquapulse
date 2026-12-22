@@ -194,5 +194,7 @@ purchaseSchema.pre('validate', function () {
 });
 
 purchaseSchema.index({ companyId: 1, subBrandId: 1 });
+purchaseSchema.index({ companyId: 1, status: 1, purchaseDate: -1 });
+purchaseSchema.index({ companyId: 1, subBrandId: 1, purchaseDate: -1 });
 
 export const Purchase = mongoose.models.Purchase || mongoose.model<IPurchase>('Purchase', purchaseSchema);

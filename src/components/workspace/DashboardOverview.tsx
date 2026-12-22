@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -47,39 +47,54 @@ const TEAL_AQUA = '#16ABA9';
 const TEAL_MID = '#0E7E7C';
 const TEAL_MUTED = '#7AA8A7';
 
+// Remembers which KPI metrics already played their initial count-up so switching tabs does not replay it.
+const animatedKpiKeys = new Set<string>();
+
 const CountUpNumber: React.FC<{
+  metricKey: string;
   value: number;
   formatter: (v: number) => string;
-}> = ({ value, formatter }) => {
+}> = ({ metricKey, value, formatter }) => {
   const prefersReducedMotion = useReducedMotion();
-  const [display, setDisplay] = useState<number>(prefersReducedMotion ? value : 0);
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+  const alreadyAnimated = animatedKpiKeys.has(metricKey);
 
   useEffect(() => {
-    if (prefersReducedMotion || !Number.isFinite(value)) {
-      setDisplay(value);
+    const el = spanRef.current;
+    if (!el) return;
+
+    if (prefersReducedMotion || !Number.isFinite(value) || animatedKpiKeys.has(metricKey)) {
+      el.textContent = formatter(value);
       return;
     }
 
+    animatedKpiKeys.add(metricKey);
     let raf = 0;
-    const duration = 720;
+    const duration = 640;
     const start = performance.now();
 
     const tick = (now: number) => {
       const p = Math.min(1, (now - start) / duration);
       const eased = 1 - Math.pow(1 - p, 3);
-      setDisplay(value * eased);
+      if (spanRef.current) {
+        spanRef.current.textContent = formatter(value * eased);
+      }
       if (p < 1) {
         raf = requestAnimationFrame(tick);
-      } else {
-        setDisplay(value);
+      } else if (spanRef.current) {
+        spanRef.current.textContent = formatter(value);
       }
     };
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [value, prefersReducedMotion]);
+  }, [metricKey, value, formatter, prefersReducedMotion]);
 
-  return <>{formatter(display)}</>;
+  return (
+    <span ref={spanRef}>
+      {prefersReducedMotion || alreadyAnimated ? formatter(value) : formatter(0)}
+    </span>
+  );
 };
 
 interface TrendChipProps {
@@ -126,7 +141,7 @@ const ChartTooltipCard: React.FC<CustomTooltipProps> = ({
   if (!active || !payload || payload.length === 0) return null;
 
   return (
-    <div className="rounded-xl bg-surface/95 backdrop-blur-md border border-border-subtle shadow-[0_12px_28px_rgba(0,55,54,0.14)] px-3.5 py-2.5 text-xs space-y-1.5">
+    <div className="rounded-xl bg-surface/98 border border-border-subtle shadow-[0_4px_14px_rgba(0,55,54,0.12)] px-3.5 py-2.5 text-xs space-y-1.5">
       {label && <p className="font-semibold text-deep-teal pb-1 border-b border-border-subtle/70">{label}</p>}
       {payload.map((entry, idx) => {
         const rawName = String(entry.name || '');
@@ -207,7 +222,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         <span className="cta-ripple-ring cta-ripple-delay-1 absolute right-10 top-1/2 w-[220px] h-[220px]" />
         <span className="cta-ripple-ring cta-ripple-delay-2 absolute right-10 top-1/2 w-[220px] h-[220px]" />
         <span className="cta-ripple-ring cta-ripple-delay-3 absolute right-10 top-1/2 w-[220px] h-[220px]" />
-        <div className="absolute -bottom-16 -left-12 w-56 h-56 rounded-full bg-light-aqua/15 blur-2xl" />
+        <div
+          className="absolute -bottom-16 -left-12 w-64 h-64 rounded-full"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(198,236,235,0.2) 0%, rgba(198,236,235,0) 70%)',
+          }}
+        />
       </div>
 
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -229,7 +250,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         <button
           type="button"
           onClick={onViewProduction}
-          className="inline-flex items-center justify-center rounded-full bg-white/14 hover:bg-white/22 border border-white/30 backdrop-blur-md px-5 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-aqua"
+          className="inline-flex items-center justify-center rounded-full bg-white/16 hover:bg-white/24 border border-white/30 px-5 py-2 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-aqua"
         >
           View Production &amp; QC
         </button>
@@ -274,9 +295,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     );
   }
 
-  if (loading && !dashboard) {
+  // Never flash ₹0.00 or "0 batches" while initial dashboard data is absent or loading.
+  if (!dashboard) {
     return (
-      <div className="space-y-6" aria-label="Loading dashboard metrics">
+      <div className="space-y-6" aria-label={loading ? 'Loading dashboard metrics' : 'Preparing dashboard metrics'}>
         {welcomeBanner}
         <div
           className={`grid grid-cols-1 sm:grid-cols-2 ${
@@ -286,7 +308,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {Array.from({ length: showAdminOpsCards ? 6 : 4 }).map((_, i) => (
             <div
               key={i}
-              className="rounded-card bg-surface border border-border-subtle shadow-[0_8px_24px_rgba(0,84,83,0.05)] p-5 space-y-3 animate-pulse"
+              className="rounded-card bg-surface border border-border-subtle shadow-[0_2px_8px_rgba(0,84,83,0.05)] p-5 space-y-3 animate-pulse"
             >
               <div className="flex items-center justify-between">
                 <div className="h-3 w-28 rounded bg-mist" />
@@ -301,7 +323,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {Array.from({ length: 4 }).map((_, i) => (
             <div
               key={i}
-              className="rounded-panel bg-surface border border-border-subtle shadow-[0_8px_24px_rgba(0,84,83,0.05)] p-6 space-y-4 animate-pulse"
+              className="rounded-panel bg-surface border border-border-subtle shadow-[0_2px_8px_rgba(0,84,83,0.05)] p-6 space-y-4 animate-pulse"
             >
               <div className="space-y-2">
                 <div className="h-4 w-36 rounded bg-mist" />
@@ -313,10 +335,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </div>
       </div>
     );
-  }
-
-  if (!dashboard) {
-    return null;
   }
 
   const { cards, charts } = dashboard;
@@ -341,7 +359,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       : 0;
 
   const kpiCardClass =
-    'group rounded-card bg-surface border border-border-subtle/80 shadow-[0_10px_28px_rgba(0,84,83,0.055)] hover:shadow-[0_18px_40px_rgba(0,84,83,0.11)] hover:-translate-y-1 transition-all duration-200 p-5 flex flex-col justify-between gap-3';
+    'group rounded-card bg-surface border border-border-subtle/80 shadow-[0_2px_8px_rgba(0,84,83,0.06)] hover:-translate-y-0.5 transition-transform duration-200 p-5 flex flex-col justify-between gap-3';
 
   return (
     <div className="space-y-6">
@@ -376,7 +394,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <div className="space-y-0.5">
               {todayUnits.map((u) => (
                 <p key={u.unit} className="font-mono tabular-nums text-lg font-semibold text-deep-teal leading-snug">
-                  <CountUpNumber value={u.quantity} formatter={(v) => formatNumber(Math.round(v))} />{' '}
+                  <CountUpNumber
+                    metricKey={`${dashboard.scope}:today:${u.unit}`}
+                    value={u.quantity}
+                    formatter={(v) => formatNumber(Math.round(v))}
+                  />{' '}
                   {u.unit}
                 </p>
               ))}
@@ -412,6 +434,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
             <CountUpNumber
+              metricKey={`${dashboard.scope}:productionValue`}
               value={cards.productionValue.totalValue}
               formatter={(v) => formatInr(Math.round(v))}
             />
@@ -451,6 +474,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           <p className="font-mono tabular-nums text-2xl font-semibold text-success">
             <CountUpNumber
+              metricKey={`${dashboard.scope}:paymentsReceived`}
               value={cards.paymentsReceived.totalAmount}
               formatter={(v) => formatInr(Math.round(v))}
             />
@@ -487,6 +511,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
           <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
             <CountUpNumber
+              metricKey={`${dashboard.scope}:outstandingBalance`}
               value={cards.outstandingBalance.totalAmount}
               formatter={(v) => formatInr(Math.round(v))}
             />
@@ -518,6 +543,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
             <p className="font-mono tabular-nums text-2xl font-semibold text-deep-teal">
               <CountUpNumber
+                metricKey={`${dashboard.scope}:purchaseSpend`}
                 value={cards.purchaseSpend.totalSpend}
                 formatter={(v) => formatInr(Math.round(v))}
               />
@@ -575,6 +601,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               }`}
             >
               <CountUpNumber
+                metricKey={`${dashboard.scope}:lowStockCount`}
                 value={cards.lowStockCount}
                 formatter={(v) => formatNumber(Math.round(v))}
               />

@@ -98,6 +98,7 @@ const inventoryItemSchema = new Schema<IInventoryItem>(
 
 inventoryItemSchema.index({ companyId: 1, subBrandId: 1 });
 inventoryItemSchema.index({ companyId: 1, skuCode: 1 }, { unique: true });
+inventoryItemSchema.index({ companyId: 1, quantityOnHand: 1, reorderLevel: 1 });
 
 export const InventoryItem =
   mongoose.models.InventoryItem || mongoose.model<IInventoryItem>('InventoryItem', inventoryItemSchema);

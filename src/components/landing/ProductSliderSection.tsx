@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion, type PanInfo } from 'framer-motion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -149,9 +149,25 @@ const BottleSilhouette: React.FC<{ id: string }> = ({ id }) => {
 
 export const ProductSliderSection: React.FC = () => {
   const prefersReducedMotion = useReducedMotion();
+  const sectionRef = useRef<HTMLElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [paused, setPaused] = useState(false);
+  const [inView, setInView] = useState(false);
+
+  useEffect(() => {
+    const node = sectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => setInView(Boolean(entries[0]?.isIntersecting)),
+      { threshold: 0.1 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const goTo = (index: number, dir?: number) => {
     const next = (index + PRODUCTS.length) % PRODUCTS.length;
@@ -160,13 +176,13 @@ export const ProductSliderSection: React.FC = () => {
   };
 
   useEffect(() => {
-    if (prefersReducedMotion || paused) return;
+    if (prefersReducedMotion || paused || !inView) return;
     const timer = window.setInterval(() => {
       setDirection(1);
       setActiveIndex((prev) => (prev + 1) % PRODUCTS.length);
     }, 5200);
     return () => window.clearInterval(timer);
-  }, [prefersReducedMotion, paused]);
+  }, [prefersReducedMotion, paused, inView]);
 
   const handleDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
     if (info.offset.x < -50 || info.velocity.x < -300) {
@@ -180,6 +196,7 @@ export const ProductSliderSection: React.FC = () => {
 
   return (
     <section
+      ref={sectionRef}
       id="products"
       className="bg-mist py-16 lg:py-24 scroll-mt-20 overflow-x-clip"
       onMouseEnter={() => setPaused(true)}
@@ -247,15 +264,15 @@ export const ProductSliderSection: React.FC = () => {
         </div>
 
         {/* Swipeable Product Spotlight Card */}
-        <div className="relative overflow-hidden rounded-panel bg-surface/88 backdrop-blur-xl border border-white/85 shadow-[0_18px_48px_rgba(0,84,83,0.08)]">
+        <div className="relative overflow-hidden rounded-panel bg-surface/96 border border-white shadow-[0_2px_10px_rgba(0,84,83,0.07)]">
           <AnimatePresence mode="wait" custom={direction}>
             <motion.div
               key={active.id}
               custom={direction}
-              initial={prefersReducedMotion ? false : { opacity: 0, x: direction > 0 ? 44 : -44 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={prefersReducedMotion ? undefined : { opacity: 0, x: direction > 0 ? -44 : 44 }}
-              transition={{ duration: prefersReducedMotion ? 0 : 0.36, ease: [0.16, 1, 0.3, 1] }}
+              initial={prefersReducedMotion ? false : { x: direction > 0 ? 36 : -36 }}
+              animate={{ x: 0 }}
+              exit={prefersReducedMotion ? undefined : { x: direction > 0 ? -36 : 36 }}
+              transition={{ duration: prefersReducedMotion ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
               drag="x"
               dragConstraints={{ left: 0, right: 0 }}
               dragElastic={0.2}
@@ -266,7 +283,11 @@ export const ProductSliderSection: React.FC = () => {
               <div className="lg:col-span-5 relative bg-gradient-to-br from-[#E6EFEF] via-[#C6ECEB]/75 to-[#16ABA9]/28 flex flex-col items-center justify-center p-10 min-h-[280px] sm:min-h-[320px] overflow-hidden">
                 <div
                   aria-hidden="true"
-                  className="w-48 h-48 rounded-full bg-white/45 blur-2xl absolute"
+                  className="w-56 h-56 rounded-full absolute"
+                  style={{
+                    background:
+                      'radial-gradient(circle, rgba(255,255,255,0.52) 0%, rgba(255,255,255,0) 70%)',
+                  }}
                 />
                 <div className="relative z-10">
                   <BottleSilhouette id={active.id} />

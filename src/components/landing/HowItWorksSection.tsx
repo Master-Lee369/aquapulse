@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion, useInView, useReducedMotion } from 'framer-motion';
 import bottlingPlantImg from '../../assets/images/bottling_plant_hero_1797496992171.jpg';
-import bottlePourImg from '../../assets/images/aquapulse_bottle_pour_1797496596397.jpg';
 
 const STEPS = [
   {
@@ -33,50 +32,9 @@ const STEPS = [
 export const HowItWorksSection: React.FC = () => {
   const prefersReducedMotion = useReducedMotion();
   const stepsRef = useRef<HTMLDivElement | null>(null);
-  const videoContainerRef = useRef<HTMLDivElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  const stepsInView = useInView(stepsRef, { once: true, amount: 'some' });
-  const [shouldLoadVideo, setShouldLoadVideo] = useState(false);
-  const [videoReady, setVideoReady] = useState(false);
-  const [videoFailed, setVideoFailed] = useState(false);
+  const stepsInView = useInView(stepsRef, { once: true, margin: '300px 0px', amount: 'some' });
   const [fallbackImgErr, setFallbackImgErr] = useState(false);
-
-  // Lazy-load the process video only when scrolled near the viewport
-  useEffect(() => {
-    if (prefersReducedMotion || !videoContainerRef.current) return;
-    const node = videoContainerRef.current;
-
-    if (typeof IntersectionObserver === 'undefined') {
-      setShouldLoadVideo(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldLoadVideo(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '200px 0px' }
-    );
-
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [prefersReducedMotion]);
-
-  useEffect(() => {
-    if (!shouldLoadVideo || !videoRef.current || prefersReducedMotion) return;
-    const el = videoRef.current;
-    el.load();
-    const playPromise = el.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        // Fallback image stays visible cleanly when autoplay is restricted
-      });
-    }
-  }, [shouldLoadVideo, prefersReducedMotion]);
 
   return (
     <section id="how-it-works" className="bg-surface py-16 lg:py-24 scroll-mt-20">
@@ -101,7 +59,7 @@ export const HowItWorksSection: React.FC = () => {
               <motion.div
                 initial={prefersReducedMotion ? { scaleY: 1 } : { scaleY: 0 }}
                 animate={stepsInView || prefersReducedMotion ? { scaleY: 1 } : { scaleY: 0 }}
-                transition={{ duration: 1.15, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: prefersReducedMotion ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
                 className="relative w-full h-full origin-top bg-gradient-to-b from-vibrant-aqua via-deep-teal to-vibrant-aqua"
               >
                 <span className="water-line-glint block w-full h-16 bg-gradient-to-b from-transparent via-white/80 to-transparent" />
@@ -112,16 +70,16 @@ export const HowItWorksSection: React.FC = () => {
               {STEPS.map((step, idx) => (
                 <motion.li
                   key={step.number}
-                  initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+                  initial={prefersReducedMotion ? false : { opacity: 0.6, y: 16 }}
                   animate={stepsInView || prefersReducedMotion ? { opacity: 1, y: 0 } : undefined}
                   transition={{
-                    duration: prefersReducedMotion ? 0 : 0.48,
-                    delay: prefersReducedMotion ? 0 : 0.12 + idx * 0.14,
+                    duration: prefersReducedMotion ? 0 : 0.25,
+                    delay: prefersReducedMotion ? 0 : idx * 0.05,
                     ease: [0.16, 1, 0.3, 1],
                   }}
                   className="flex items-start gap-5"
                 >
-                  <div className="relative z-10 shrink-0 w-12 h-12 rounded-full bg-surface border-2 border-vibrant-aqua shadow-[0_6px_18px_rgba(22,171,169,0.2)] flex items-center justify-center font-mono tabular-nums text-sm font-semibold text-deep-teal">
+                  <div className="relative z-10 w-12 h-12 shrink-0 rounded-full bg-surface border-2 border-vibrant-aqua text-deep-teal font-mono text-sm font-semibold flex items-center justify-center shadow-[0_6px_16px_rgba(0,84,83,0.1)]">
                     {step.number}
                   </div>
                   <div className="pt-1 pb-2">
@@ -137,17 +95,16 @@ export const HowItWorksSection: React.FC = () => {
             </ol>
           </div>
 
-          {/* Right: Lazy-loaded video slot (/public/videos/process.mp4) with high-res fallback */}
-          <div
-            ref={videoContainerRef}
-            className="lg:col-span-6 relative rounded-panel overflow-hidden border border-border-subtle bg-deep-teal-dark min-h-[340px] lg:min-h-full shadow-[0_22px_54px_rgba(0,84,83,0.12)]"
-          >
-            {/* Always-visible lazy-loaded visual fallback beneath the video */}
+          {/* Right: Static lazy-loaded bottling line photo */}
+          <div className="lg:col-span-6 relative rounded-panel overflow-hidden border border-border-subtle bg-deep-teal-dark min-h-[340px] lg:min-h-full shadow-[0_4px_16px_rgba(0,84,83,0.09)]">
             {!fallbackImgErr ? (
               <img
                 src={bottlingPlantImg}
                 alt="Automated stainless steel packaged drinking water bottling line"
                 loading="lazy"
+                decoding="async"
+                width={1200}
+                height={900}
                 referrerPolicy="no-referrer"
                 onError={() => setFallbackImgErr(true)}
                 className="w-full h-full object-cover"
@@ -156,33 +113,6 @@ export const HowItWorksSection: React.FC = () => {
               <div className="w-full h-full bg-gradient-to-br from-deep-teal to-vibrant-aqua flex items-center justify-center p-10 text-white">
                 <p className="font-headline text-xl font-semibold">High-Speed Bottling Workflow</p>
               </div>
-            )}
-
-            {/* Video layer (/public/videos/process.mp4) mounted only when near viewport */}
-            {shouldLoadVideo && !videoFailed && !prefersReducedMotion && (
-              <video
-                ref={videoRef}
-                src="/videos/process.mp4"
-                muted
-                loop
-                playsInline
-                autoPlay
-                preload="none"
-                poster={bottlePourImg}
-                onCanPlay={(e) => {
-                  if (e.currentTarget.readyState >= 2) {
-                    setVideoReady(true);
-                  }
-                }}
-                onError={() => {
-                  setVideoReady(false);
-                  setVideoFailed(true);
-                }}
-                className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
-                  videoReady ? 'opacity-100' : 'opacity-0'
-                }`}
-                aria-hidden="true"
-              />
             )}
 
             {/* Subtle scrim + quiet editorial caption */}
